@@ -1,7 +1,8 @@
 import { db } from '../db/dexie';
 import { generateId, generateOfflineInvoiceNumber } from '../lib/format';
-import { enqueueOutbox, flushOutboxQueue } from './syncEngine';
+import { enqueueOutbox, flushOutboxQueue, scheduleCloudWorkspaceSync } from './syncEngine';
 import type {
+  AuditLogRecord,
   KdsStatus,
   Order,
   OrderItem,
@@ -33,6 +34,14 @@ export async function calculateMenuItemCogs(menuItemId: string): Promise<number>
   return Math.round(total);
 }
 
+/**
+ * Standar Perhitungan HORECA Indonesia (UU HKPD No. 1/2022):
+ * 1. Net Sales = max(0, Subtotal - Diskon - Tukar Poin)
+ * 2. Service Charge = Net Sales * serviceChargeRate% (dihitung SEBELUM PBJT)
+ * 3. DPP (Dasar Pengenaan Pajak) = Net Sales + Service Charge
+ * 4. PBJT (Pajak Barang & Jasa Tertentu Makanan/Minuman, maks 10%) = DPP * taxRate%
+ * 5. Grand Total = DPP + PBJT
+ */
 export function computeOrderTotals(params: {
   items: OrderItem[];
   outlet: Outlet;
@@ -48,25 +57,36 @@ export function computeOrderTotals(params: {
     pointsRedeemed * params.outlet.pointRedeemValue
   );
 
-  const taxableBase = Math.max(0, subtotal - discountAmount - pointsDiscountAmount);
+  const netSales = Math.max(0, subtotal - discountAmount - pointsDiscountAmount);
   const serviceChargeAmount = params.outlet.serviceChargeEnabled
-    ? Math.round((taxableBase * params.outlet.serviceChargeRate) / 100)
+    ? Math.round((netSales * params.outlet.serviceChargeRate) / 100)
     : 0;
+  const dppAmount = netSales + serviceChargeAmount;
   const taxAmount = params.outlet.taxEnabled
-    ? Math.round(((taxableBase + serviceChargeAmount) * params.outlet.taxRate) / 100)
+    ? Math.round((dppAmount * params.outlet.taxRate) / 100)
     : 0;
-  const grandTotal = taxableBase + serviceChargeAmount + taxAmount;
+  const grandTotal = dppAmount + taxAmount;
 
   return {
     subtotal,
+    netSales,
     discountAmount,
     pointsRedeemed,
     pointsDiscountAmount,
     serviceChargeAmount,
+    dppAmount,
     taxAmount,
     grandTotal,
     totalCogs,
   };
+}
+
+export function getOrderNetSales(order: Order): number {
+  return Math.max(0, order.subtotal - order.discountAmount - order.pointsDiscountAmount);
+}
+
+export function getOrderTotalItemQty(order: Order): number {
+  return order.items.reduce((sum, item) => sum + item.qty, 0);
 }
 
 /**
@@ -126,6 +146,50 @@ async function deductRecipeIngredientsForItems(params: {
   }
 }
 
+export async function recordAuditLog(params: {
+  tenantId: string;
+  outletId: string;
+  actorRole: UserRole;
+  actorName: string;
+  action: AuditLogRecord['action'];
+  entityType: AuditLogRecord['entityType'];
+  entityId: string;
+  reason: string;
+  meta?: Record<string, unknown>;
+  isEffectivelyOnline: boolean;
+}): Promise<AuditLogRecord> {
+  const entry: AuditLogRecord = {
+    id: generateId(),
+    tenantId: params.tenantId,
+    outletId: params.outletId,
+    actorRole: params.actorRole,
+    actorName: params.actorName,
+    action: params.action,
+    entityType: params.entityType,
+    entityId: params.entityId,
+    reason: params.reason,
+    meta: params.meta ?? {},
+    createdAt: new Date().toISOString(),
+  };
+
+  await db.auditLogs.put(entry);
+  await enqueueOutbox({
+    tenantId: entry.tenantId,
+    outletId: entry.outletId,
+    entityType: 'audit_log',
+    entityId: entry.id,
+    action: 'upsert',
+    payload: entry as unknown as Record<string, unknown>,
+    idempotencyKey: `audit:${entry.id}`,
+  });
+
+  if (params.isEffectivelyOnline) {
+    void flushOutboxQueue(true);
+  }
+  scheduleCloudWorkspaceSync();
+  return entry;
+}
+
 export async function saveOpenBillOrder(params: {
   outlet: Outlet;
   existingOrderId?: string | null;
@@ -170,7 +234,15 @@ export async function saveOpenBillOrder(params: {
       memberId: params.memberId ?? existing.memberId,
       memberName: params.memberName ?? existing.memberName,
       discountCode: params.discountCode ?? existing.discountCode,
-      ...totals,
+      subtotal: totals.subtotal,
+      discountAmount: totals.discountAmount,
+      pointsRedeemed: totals.pointsRedeemed,
+      pointsDiscountAmount: totals.pointsDiscountAmount,
+      serviceChargeAmount: totals.serviceChargeAmount,
+      dppAmount: totals.dppAmount,
+      taxAmount: totals.taxAmount,
+      grandTotal: totals.grandTotal,
+      totalCogs: totals.totalCogs,
       syncedAt: params.isEffectivelyOnline ? existing.syncedAt : null,
     };
   } else {
@@ -200,7 +272,15 @@ export async function saveOpenBillOrder(params: {
       items: stampedItems,
       discountCode: params.discountCode,
       pointsEarned: 0,
-      ...totals,
+      subtotal: totals.subtotal,
+      discountAmount: totals.discountAmount,
+      pointsRedeemed: totals.pointsRedeemed,
+      pointsDiscountAmount: totals.pointsDiscountAmount,
+      serviceChargeAmount: totals.serviceChargeAmount,
+      dppAmount: totals.dppAmount,
+      taxAmount: totals.taxAmount,
+      grandTotal: totals.grandTotal,
+      totalCogs: totals.totalCogs,
       createdByRole: params.createdByRole,
       createdOffline: !params.isEffectivelyOnline,
       syncedAt: null,
@@ -218,7 +298,6 @@ export async function saveOpenBillOrder(params: {
     });
   }
 
-  // Deduct recipe stock immediately for newly sent kitchen/bar items
   if (newlyAddedItems.length > 0) {
     await deductRecipeIngredientsForItems({
       tenantId: order.tenantId,
@@ -242,6 +321,7 @@ export async function saveOpenBillOrder(params: {
   if (params.isEffectivelyOnline) {
     void flushOutboxQueue(true);
   }
+  scheduleCloudWorkspaceSync();
 
   return order;
 }
@@ -263,6 +343,7 @@ export async function checkoutOrder(params: {
   amountTendered: number;
   createdByRole: UserRole;
   isEffectivelyOnline: boolean;
+  skipStockDeduction?: boolean;
 }): Promise<Order> {
   const nowIso = new Date().toISOString();
   const activeShift = await db.shifts
@@ -282,7 +363,7 @@ export async function checkoutOrder(params: {
 
   const pointsEarned =
     params.memberId && params.outlet.pointEarnUnit > 0
-      ? Math.floor(totals.grandTotal / params.outlet.pointEarnUnit)
+      ? Math.floor(totals.netSales / params.outlet.pointEarnUnit)
       : 0;
 
   const amountTendered =
@@ -306,7 +387,15 @@ export async function checkoutOrder(params: {
     items: stampedItems,
     discountCode: params.discountCode,
     pointsEarned,
-    ...totals,
+    subtotal: totals.subtotal,
+    discountAmount: totals.discountAmount,
+    pointsRedeemed: totals.pointsRedeemed,
+    pointsDiscountAmount: totals.pointsDiscountAmount,
+    serviceChargeAmount: totals.serviceChargeAmount,
+    dppAmount: totals.dppAmount,
+    taxAmount: totals.taxAmount,
+    grandTotal: totals.grandTotal,
+    totalCogs: totals.totalCogs,
     paymentMethod: params.paymentMethod,
     amountTendered,
     changeAmount,
@@ -319,7 +408,6 @@ export async function checkoutOrder(params: {
 
   await db.orders.put(order);
 
-  // Release table if dine-in paid
   if (order.tableId) {
     await db.diningTables.update(order.tableId, {
       status: 'available',
@@ -327,16 +415,16 @@ export async function checkoutOrder(params: {
     });
   }
 
-  // Idempotent recipe stock deduction (skips items already deducted when open bill was saved)
-  await deductRecipeIngredientsForItems({
-    tenantId: order.tenantId,
-    outletId: order.outletId,
-    orderId: order.id,
-    items: order.items,
-    invoiceNumber: order.invoiceNumber,
-  });
+  if (!params.skipStockDeduction) {
+    await deductRecipeIngredientsForItems({
+      tenantId: order.tenantId,
+      outletId: order.outletId,
+      orderId: order.id,
+      items: order.items,
+      invoiceNumber: order.invoiceNumber,
+    });
+  }
 
-  // Update member points (redeem + earn)
   if (order.memberId) {
     const member = await db.members.get(order.memberId);
     if (member) {
@@ -374,7 +462,6 @@ export async function checkoutOrder(params: {
     }
   }
 
-  // Update expected cash in active shift
   if (activeShift && order.paymentMethod === 'cash') {
     await db.shifts.update(activeShift.id, {
       expectedCash: activeShift.expectedCash + order.grandTotal,
@@ -394,8 +481,280 @@ export async function checkoutOrder(params: {
   if (params.isEffectivelyOnline) {
     void flushOutboxQueue(true);
   }
+  scheduleCloudWorkspaceSync();
 
   return order;
+}
+
+/**
+ * Split Bill untuk Open Bill Resto:
+ * Memisahkan item terpilih menjadi transaksi pembayaran terpisah tanpa memotong stok dua kali.
+ */
+export async function splitOpenBillOrder(params: {
+  outlet: Outlet;
+  parentOrderId: string;
+  selectedItemIds: string[];
+  paymentMethod: PaymentMethod;
+  amountTendered: number;
+  createdByRole: UserRole;
+  actorName: string;
+  isEffectivelyOnline: boolean;
+}): Promise<{ splitPaidOrder: Order; remainingOrder: Order | null }> {
+  const parent = await db.orders.get(params.parentOrderId);
+  if (!parent || parent.status !== 'open') {
+    throw new Error('Open bill aktif tidak ditemukan.');
+  }
+
+  const pickedSet = new Set(params.selectedItemIds);
+  const splitItems = parent.items.filter((i) => pickedSet.has(i.id));
+  const remainingItems = parent.items.filter((i) => !pickedSet.has(i.id));
+
+  if (splitItems.length === 0) {
+    throw new Error('Pilih minimal 1 item untuk dipisah.');
+  }
+
+  // If all items selected, just checkout the parent order cleanly
+  if (remainingItems.length === 0) {
+    const fullPaid = await checkoutOrder({
+      outlet: params.outlet,
+      existingOrderId: parent.id,
+      tableId: parent.tableId,
+      tableName: parent.tableName,
+      customerName: parent.customerName,
+      memberId: parent.memberId,
+      memberName: parent.memberName,
+      orderType: parent.orderType,
+      items: parent.items,
+      paymentMethod: params.paymentMethod,
+      amountTendered: params.amountTendered,
+      createdByRole: params.createdByRole,
+      isEffectivelyOnline: params.isEffectivelyOnline,
+    });
+    return { splitPaidOrder: fullPaid, remainingOrder: null };
+  }
+
+  // 1. Update parent Open Bill with remaining items
+  const remainingTotals = computeOrderTotals({
+    items: remainingItems,
+    outlet: params.outlet,
+    discountAmount: 0,
+    pointsRedeemed: 0,
+  });
+
+  const updatedParent: Order = {
+    ...parent,
+    items: remainingItems,
+    subtotal: remainingTotals.subtotal,
+    discountAmount: remainingTotals.discountAmount,
+    pointsRedeemed: 0,
+    pointsDiscountAmount: 0,
+    serviceChargeAmount: remainingTotals.serviceChargeAmount,
+    dppAmount: remainingTotals.dppAmount,
+    taxAmount: remainingTotals.taxAmount,
+    grandTotal: remainingTotals.grandTotal,
+    totalCogs: remainingTotals.totalCogs,
+    syncedAt: null,
+  };
+  await db.orders.put(updatedParent);
+
+  // 2. Create paid child order for split items (stock already deducted on parent open bill)
+  const splitPaidOrder = await checkoutOrder({
+    outlet: params.outlet,
+    existingOrderId: null,
+    tableId: null,
+    tableName: parent.tableName ? `${parent.tableName} (Split)` : 'Split Bill',
+    customerName: `${parent.customerName} (Split)`,
+    memberId: null,
+    memberName: null,
+    orderType: parent.orderType,
+    items: splitItems.map((i) => ({ ...i, id: generateId(), orderId: '' })),
+    paymentMethod: params.paymentMethod,
+    amountTendered: params.amountTendered,
+    createdByRole: params.createdByRole,
+    isEffectivelyOnline: params.isEffectivelyOnline,
+    skipStockDeduction: true,
+  });
+
+  await enqueueOutbox({
+    tenantId: updatedParent.tenantId,
+    outletId: updatedParent.outletId,
+    entityType: 'order',
+    entityId: updatedParent.id,
+    action: 'upsert',
+    payload: updatedParent as unknown as Record<string, unknown>,
+    idempotencyKey: `order:split:${updatedParent.id}:${Date.now()}`,
+  });
+
+  await recordAuditLog({
+    tenantId: params.outlet.tenantId,
+    outletId: params.outlet.id,
+    actorRole: params.createdByRole,
+    actorName: params.actorName,
+    action: 'split_bill',
+    entityType: 'order',
+    entityId: parent.id,
+    reason: `Split bill ${splitItems.length} baris ke ${splitPaidOrder.invoiceNumber}`,
+    meta: {
+      parentInvoice: parent.invoiceNumber,
+      splitInvoice: splitPaidOrder.invoiceNumber,
+      splitTotal: splitPaidOrder.grandTotal,
+      remainingTotal: updatedParent.grandTotal,
+    },
+    isEffectivelyOnline: params.isEffectivelyOnline,
+  });
+
+  return { splitPaidOrder, remainingOrder: updatedParent };
+}
+
+/**
+ * Standar HORECA Void / Pembatalan Transaksi:
+ * - Wajib disetujui PIN Owner/Manager + alasan tertulis
+ * - Membalik stok resep otomatis (`void_reversal`) secara idempotent
+ * - Mengembalikan poin member & menyesuaikan kas laci shift bila transaksi tunai
+ * - Mencatat penuh ke `auditLogs`
+ */
+export async function voidOrderWithAudit(params: {
+  orderId: string;
+  reason: string;
+  approvedByName: string;
+  approvedByRole: UserRole;
+  isEffectivelyOnline: boolean;
+}): Promise<Order> {
+  const order = await db.orders.get(params.orderId);
+  if (!order) throw new Error('Transaksi tidak ditemukan.');
+  if (order.status === 'void') throw new Error('Transaksi ini sudah dibatalkan (VOID).');
+
+  const nowIso = new Date().toISOString();
+  const wasPaid = order.status === 'paid';
+
+  const voided: Order = {
+    ...order,
+    status: 'void',
+    voidReason: params.reason.trim(),
+    voidedBy: `${params.approvedByName} (${params.approvedByRole})`,
+    voidedAt: nowIso,
+    syncedAt: null,
+  };
+  await db.orders.put(voided);
+
+  // Release table if this was an active open bill
+  if (order.tableId) {
+    const tbl = await db.diningTables.get(order.tableId);
+    if (tbl && tbl.activeOrderId === order.id) {
+      await db.diningTables.update(order.tableId, {
+        status: 'available',
+        activeOrderId: null,
+      });
+    }
+  }
+
+  // Reverse BOM recipe stock movements idempotently
+  for (const item of order.items) {
+    const recipeRows = await db.recipes.where('menuItemId').equals(item.menuItemId).toArray();
+    for (const r of recipeRows) {
+      const ing = await db.ingredients.get(r.ingredientId);
+      if (!ing) continue;
+
+      const idempotencyKey = `void:${order.id}:${item.id}:${ing.id}`;
+      const existingRev = await db.stockMovements.where('idempotencyKey').equals(idempotencyKey).first();
+      if (existingRev) continue;
+
+      const qtyDelta = r.qtyPerServing * item.qty;
+      const movement: StockMovement = {
+        id: generateId(),
+        tenantId: order.tenantId,
+        outletId: order.outletId,
+        ingredientId: ing.id,
+        ingredientName: ing.name,
+        type: 'void_reversal',
+        qtyDelta,
+        unitCost: ing.costPerUnit,
+        referenceId: order.id,
+        note: `Reversal VOID ${order.invoiceNumber}: ${params.reason.trim()}`,
+        idempotencyKey,
+        createdAt: nowIso,
+      };
+      await db.stockMovements.put(movement);
+      await db.ingredients.update(ing.id, {
+        currentStock: Number((ing.currentStock + qtyDelta).toFixed(3)),
+        updatedAt: nowIso,
+      });
+
+      await enqueueOutbox({
+        tenantId: order.tenantId,
+        outletId: order.outletId,
+        entityType: 'stock_movement',
+        entityId: movement.id,
+        action: 'upsert',
+        payload: movement as unknown as Record<string, unknown>,
+        idempotencyKey,
+      });
+    }
+  }
+
+  // Reverse member points & spent if order was paid
+  if (wasPaid && order.memberId) {
+    const member = await db.members.get(order.memberId);
+    if (member) {
+      const reverseDelta = order.pointsRedeemed - order.pointsEarned;
+      await db.members.update(member.id, {
+        points: Math.max(0, member.points + reverseDelta),
+        totalSpent: Math.max(0, member.totalSpent - order.grandTotal),
+        visitCount: Math.max(0, member.visitCount - 1),
+      });
+      if (reverseDelta !== 0) {
+        await db.pointTransactions.put({
+          id: generateId(),
+          tenantId: order.tenantId,
+          outletId: order.outletId,
+          memberId: member.id,
+          orderId: order.id,
+          pointsDelta: reverseDelta,
+          note: `Reversal VOID ${order.invoiceNumber}`,
+          createdAt: nowIso,
+        });
+      }
+    }
+  }
+
+  // Reverse cash drawer expectation if order was paid in cash in an open shift
+  if (wasPaid && order.paymentMethod === 'cash' && order.shiftId) {
+    const shift = await db.shifts.get(order.shiftId);
+    if (shift && shift.status === 'open') {
+      await db.shifts.update(shift.id, {
+        expectedCash: Math.max(0, shift.expectedCash - order.grandTotal),
+      });
+    }
+  }
+
+  await enqueueOutbox({
+    tenantId: voided.tenantId,
+    outletId: voided.outletId,
+    entityType: 'order',
+    entityId: voided.id,
+    action: 'upsert',
+    payload: voided as unknown as Record<string, unknown>,
+    idempotencyKey: `order:void:${voided.id}`,
+  });
+
+  await recordAuditLog({
+    tenantId: voided.tenantId,
+    outletId: voided.outletId,
+    actorRole: params.approvedByRole,
+    actorName: params.approvedByName,
+    action: 'void_order',
+    entityType: 'order',
+    entityId: voided.id,
+    reason: params.reason.trim(),
+    meta: {
+      invoiceNumber: voided.invoiceNumber,
+      grandTotal: voided.grandTotal,
+      previousStatus: order.status,
+    },
+    isEffectivelyOnline: params.isEffectivelyOnline,
+  });
+
+  return voided;
 }
 
 export async function updateKdsItemStatus(
@@ -426,6 +785,7 @@ export async function updateKdsItemStatus(
   if (isEffectivelyOnline) {
     void flushOutboxQueue(true);
   }
+  scheduleCloudWorkspaceSync();
 }
 
 export async function recordManualStockAdjustment(params: {
@@ -475,4 +835,5 @@ export async function recordManualStockAdjustment(params: {
   if (params.isEffectivelyOnline) {
     void flushOutboxQueue(true);
   }
+  scheduleCloudWorkspaceSync();
 }

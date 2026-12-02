@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  AuditLogRecord,
   Category,
   DiningTable,
   Ingredient,
@@ -28,10 +29,11 @@ export class HOnePosDatabase extends Dexie {
   pointTransactions!: Table<PointTransaction, string>;
   shifts!: Table<Shift, string>;
   orders!: Table<Order, string>;
+  auditLogs!: Table<AuditLogRecord, string>;
   outbox!: Table<OutboxRecord, string>;
 
   constructor() {
-    super('HOnePosDB_v1');
+    super('HOnePosDB_v2');
     this.version(1).stores({
       tenants: 'id, slug',
       outlets: 'id, tenantId, code',
@@ -45,6 +47,7 @@ export class HOnePosDatabase extends Dexie {
       pointTransactions: 'id, tenantId, outletId, memberId, createdAt',
       shifts: 'id, tenantId, outletId, status, openedAt',
       orders: 'id, tenantId, outletId, shiftId, tableId, status, invoiceNumber, createdAt, syncedAt',
+      auditLogs: 'id, tenantId, outletId, action, entityId, createdAt',
       outbox: 'id, tenantId, outletId, status, entityType, idempotencyKey, createdAt',
     });
   }

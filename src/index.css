@@ -3,27 +3,27 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-cream: #F7F3EC;
-  --color-ivory: #FFFDF9;
-  --color-sand: #EDE5D8;
-  --color-border-warm: #E5DBCC;
-  --color-espresso: #2B1D14;
-  --color-cocoa: #6F5B4E;
-  --color-terracotta: #D9632B;
-  --color-terracotta-dark: #BA4E1B;
-  --color-terracotta-soft: #FCECE3;
-  --color-sage: #2F7D4E;
-  --color-sage-soft: #E8F5ED;
-  --color-brick: #C23B2B;
-  --color-brick-soft: #FDECEB;
+
+  /* Material You — Ocean Teal & Mint Mist Palette */
+  --color-m3-deep: #0F4C5C;
+  --color-m3-primary: #187C81;
+  --color-m3-secondary: #2A9D8F;
+  --color-m3-aqua: #A8DADC;
+  --color-m3-container: #E0F7F4;
+  --color-m3-surface: #F7FFFD;
+  --color-m3-ink-muted: #3A6B74;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: var(--color-cream);
-    color: var(--color-espresso);
+    background-color: #F7FFFD;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(224, 247, 244, 0.85) 0px, transparent 52%),
+      radial-gradient(at 100% 100%, rgba(168, 218, 220, 0.35) 0px, transparent 50%);
+    background-attachment: fixed;
+    color: #0F4C5C;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -32,7 +32,7 @@
   }
 }
 
-/* Custom subtle warm scrollbars */
+/* Material You subtle teal scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -43,10 +43,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D8CBB8;
+  background: #A8DADC;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #BFAEA0;
+  background: #2A9D8F;
 }

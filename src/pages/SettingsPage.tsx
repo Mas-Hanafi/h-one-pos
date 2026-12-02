@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Store,
@@ -11,6 +11,9 @@ import {
   Trash2,
   Database,
   RotateCcw,
+  Users,
+  ShieldCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { db } from '../db/dexie';
 import { seedDatabaseIfEmpty } from '../db/seed';
@@ -18,21 +21,37 @@ import { useAppStore, useIsEffectivelyOnline } from '../store/useAppStore';
 import { formatIDR, generateId } from '../lib/format';
 import {
   checkNeonHealth,
+  createStaffAccount,
   isNeonApiConfigured,
+  listStaffAccounts,
   uploadQrisToNeonStorage,
   type NeonHealthResponse,
+  type StaffAccountRow,
 } from '../lib/neonClient';
-import type { Category, MenuItem, OperationMode, Outlet, StationType } from '../types/pos';
+import { scheduleCloudWorkspaceSync } from '../services/syncEngine';
+import type { Category, MenuItem, OperationMode, Outlet, StationType, UserRole } from '../types/pos';
+
+const ALLOWED_QRIS_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export const SettingsPage: React.FC = () => {
+  const authUser = useAppStore((s) => s.authUser);
   const activeOutletId = useAppStore((s) => s.activeOutletId);
   const setActiveOutletId = useAppStore((s) => s.setActiveOutletId);
   const isOnline = useIsEffectivelyOnline();
-  const [tab, setTab] = useState<'outlet' | 'menu' | 'sync'>('outlet');
+  const [tab, setTab] = useState<'outlet' | 'menu' | 'staff' | 'sync'>('outlet');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [uploadingQris, setUploadingQris] = useState(false);
   const [neonHealth, setNeonHealth] = useState<NeonHealthResponse | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+
+  // Staff accounts (Lakebase Postgres)
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccountRow[]>([]);
+  const [staffName, setStaffName] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffRole, setStaffRole] = useState<UserRole>('cashier');
+  const [staffPin, setStaffPin] = useState('');
+  const [savingStaff, setSavingStaff] = useState(false);
 
   const outlets = useLiveQuery(() => db.outlets.toArray(), []) ?? [];
   const outlet = outlets.find((o) => o.id === activeOutletId) ?? outlets[0];
@@ -48,37 +67,57 @@ export const SettingsPage: React.FC = () => {
     ) ?? [];
   const outboxList = useLiveQuery(() => db.outbox.orderBy('createdAt').reverse().limit(25).toArray(), []) ?? [];
 
-  // New Outlet Modal state
   const [showNewOutlet, setShowNewOutlet] = useState(false);
   const [newOutletName, setNewOutletName] = useState('');
   const [newOutletCode, setNewOutletCode] = useState('');
   const [newOutletMode, setNewOutletMode] = useState<OperationMode>('cafe');
 
-  // New Menu Form state
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [menuName, setMenuName] = useState('');
   const [menuPrice, setMenuPrice] = useState('28000');
   const [menuCategoryId, setMenuCategoryId] = useState('');
   const [menuDesc, setMenuDesc] = useState('');
 
-  // New Category state
   const [catName, setCatName] = useState('');
   const [catStation, setCatStation] = useState<StationType>('kitchen');
 
   const flashNotice = (msg: string) => {
+    setErrorNotice(null);
     setSavedNotice(msg);
-    setTimeout(() => setSavedNotice(null), 2600);
+    setTimeout(() => setSavedNotice(null), 2800);
   };
+
+  const flashError = (msg: string) => {
+    setErrorNotice(msg);
+    setTimeout(() => setErrorNotice(null), 3800);
+  };
+
+  useEffect(() => {
+    if (tab !== 'staff' || !isNeonApiConfigured) return;
+    listStaffAccounts()
+      .then(setStaffAccounts)
+      .catch(() => setStaffAccounts([]));
+  }, [tab]);
 
   const updateOutletField = async (patch: Partial<Outlet>) => {
     if (!outlet) return;
     await db.outlets.update(outlet.id, patch);
+    scheduleCloudWorkspaceSync();
     flashNotice('Pengaturan outlet tersimpan');
   };
 
   const handleQrisUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !outlet) return;
+    if (!ALLOWED_QRIS_TYPES.has(file.type)) {
+      flashError('Format QRIS harus PNG, JPG, atau WEBP (SVG tidak diizinkan demi keamanan).');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      flashError('Ukuran file QRIS maksimal 2 MB.');
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = async () => {
       if (typeof reader.result !== 'string') return;
@@ -87,15 +126,14 @@ export const SettingsPage: React.FC = () => {
         setUploadingQris(true);
         try {
           const uploaded = await uploadQrisToNeonStorage({
-            tenantId: outlet.tenantId,
             outletId: outlet.id,
             dataUrl,
           });
           await updateOutletField({ qrisImageUrl: uploaded.url });
-          flashNotice(`QRIS tersimpan di Neon Object Storage (${uploaded.key})`);
+          flashNotice(`QRIS tersimpan aman di Neon Object Storage (${uploaded.key})`);
           return;
         } catch (err) {
-          console.error('Neon Object Storage upload fallback to local:', err);
+          flashError(err instanceof Error ? err.message : 'Upload gagal, menggunakan penyimpanan lokal.');
         } finally {
           setUploadingQris(false);
         }
@@ -116,6 +154,36 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isNeonApiConfigured) {
+      flashError('Mode lokal tidak terhubung ke Postgres cloud.');
+      return;
+    }
+    setSavingStaff(true);
+    try {
+      const created = await createStaffAccount({
+        displayName: staffName.trim(),
+        email: staffEmail.trim(),
+        role: staffRole,
+        pin: staffPin.trim(),
+        outletId: staffRole === 'owner' ? null : outlet?.id ?? null,
+      });
+      setStaffAccounts((prev) => [
+        ...prev.filter((a) => a.email !== created.email),
+        created,
+      ]);
+      setStaffName('');
+      setStaffEmail('');
+      setStaffPin('');
+      flashNotice(`Akun staf ${created.display_name} (${created.email}) aktif di Lakebase Postgres`);
+    } catch (err) {
+      flashError(err instanceof Error ? err.message : 'Gagal membuat akun staf.');
+    } finally {
+      setSavingStaff(false);
+    }
+  };
+
   const handleCreateOutlet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newOutletName.trim() || !outlet) return;
@@ -125,6 +193,7 @@ export const SettingsPage: React.FC = () => {
       ...outlet,
       id,
       code,
+      npwpd: `P.1.000${Math.floor(1000 + Math.random() * 8999)}.02.11`,
       name: newOutletName.trim(),
       operationMode: newOutletMode,
       createdAt: new Date().toISOString(),
@@ -146,6 +215,7 @@ export const SettingsPage: React.FC = () => {
         activeOrderId: null,
       }))
     );
+    scheduleCloudWorkspaceSync();
     setActiveOutletId(id);
     setShowNewOutlet(false);
     setNewOutletName('');
@@ -165,6 +235,7 @@ export const SettingsPage: React.FC = () => {
       sortOrder: categories.length + 1,
     };
     await db.categories.put(cat);
+    scheduleCloudWorkspaceSync();
     setCatName('');
     flashNotice(`Kategori "${cat.name}" ditambahkan`);
   };
@@ -193,6 +264,7 @@ export const SettingsPage: React.FC = () => {
       createdAt: new Date().toISOString(),
     };
     await db.menuItems.put(item);
+    scheduleCloudWorkspaceSync();
     setMenuName('');
     setMenuDesc('');
     setShowNewMenu(false);
@@ -211,25 +283,32 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Header + Tabs */}
+      {/* Header + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold text-[#2B1D14]">Pengaturan SaaS & Master Menu</h2>
-          <p className="text-xs text-[#6F5B4E]">
-            Kelola cabang multi-outlet, pajak PB1, QRIS statis, menu, dan monitor antrean sinkronisasi offline.
+          <h2 className="text-xl font-extrabold text-[#0F4C5C]">Pengaturan HORECA, PBJT & Staf</h2>
+          <p className="text-xs text-[#3A6B74]">
+            Kelola cabang multi-outlet, NPWPD & PBJT (UU HKPD No. 1/2022), QRIS statis, menu, akun staf, dan sinkronisasi cloud.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {savedNotice && (
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#2F7D4E] bg-[#E8F5ED] px-3 py-1.5 rounded-full">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F4C5C] bg-[#E0F7F4] border border-[#2A9D8F]/50 px-3.5 py-1.5 rounded-full">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#2A9D8F]" />
               {savedNotice}
             </span>
           )}
+          {errorNotice && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#991B1B] bg-[#FEE2E2] px-3.5 py-1.5 rounded-full">
+              <AlertCircle className="w-3.5 h-3.5" />
+              {errorNotice}
+            </span>
+          )}
           <button
+            type="button"
             onClick={() => setShowNewOutlet(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2B1D14] text-[#FFFDF9] text-xs font-bold hover:bg-[#3E2B1E]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-xs font-bold hover:bg-[#187C81] cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Tambah Cabang
@@ -238,21 +317,23 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-[#E5DBCC] pb-2 overflow-x-auto">
+      <div className="flex gap-2 border-b border-[#A8DADC]/50 pb-2.5 overflow-x-auto">
         {[
-          { id: 'outlet', label: 'Outlet, Pajak & QRIS', icon: Store },
+          { id: 'outlet', label: 'Outlet, PBJT & QRIS', icon: Store },
           { id: 'menu', label: `Katalog Menu (${menuItems.length})`, icon: UtensilsCrossed },
-          { id: 'sync', label: `Outbox Sync Log (${outboxList.length})`, icon: Database },
+          { id: 'staff', label: 'Akun Staf & PIN', icon: Users },
+          { id: 'sync', label: `Cloud & Outbox (${outboxList.length})`, icon: Database },
         ].map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.id}
+              type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 tab === t.id
-                  ? 'bg-[#D9632B] text-white'
-                  : 'bg-[#FFFDF9] border border-[#E5DBCC] text-[#5A4638] hover:bg-[#EDE5D8]'
+                  ? 'bg-[#187C81] text-[#F7FFFD]'
+                  : 'bg-white border border-[#A8DADC] text-[#0F4C5C] hover:bg-[#E0F7F4]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -266,51 +347,61 @@ export const SettingsPage: React.FC = () => {
       {tab === 'outlet' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Profil & Mode Operasional */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Store className="w-4 h-4 text-[#D9632B]" />
-              Profil & Mode Operasional Outlet
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-2">
+              <Store className="w-4 h-4 text-[#187C81]" />
+              Profil, Identitas Fiskal (NPWPD) & Mode Outlet
             </h3>
 
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Nama Cabang</label>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1">Nama Cabang</label>
                 <input
                   value={outlet.name}
                   onChange={(e) => updateOutletField({ name: e.target.value })}
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm font-semibold"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-sm font-semibold text-[#0F4C5C]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Kode Cabang (Invoice)</label>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Kode Cabang (Invoice)</label>
                   <input
                     value={outlet.code}
                     onChange={(e) => updateOutletField({ code: e.target.value.toUpperCase() })}
-                    className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm font-mono font-bold"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-sm font-mono font-bold text-[#0F4C5C]"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Telepon</label>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">NPWPD (Tampil di Struk)</label>
                   <input
-                    value={outlet.phone}
-                    onChange={(e) => updateOutletField({ phone: e.target.value })}
-                    className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm"
+                    value={outlet.npwpd || ''}
+                    onChange={(e) => updateOutletField({ npwpd: e.target.value })}
+                    placeholder="P.1.0004821.02.11"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-sm font-mono font-bold text-[#0F4C5C]"
                   />
                 </div>
               </div>
-              <div>
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Alamat</label>
-                <input
-                  value={outlet.address}
-                  onChange={(e) => updateOutletField({ address: e.target.value })}
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Telepon</label>
+                  <input
+                    value={outlet.phone}
+                    onChange={(e) => updateOutletField({ phone: e.target.value })}
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-sm text-[#0F4C5C]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Alamat</label>
+                  <input
+                    value={outlet.address}
+                    onChange={(e) => updateOutletField({ address: e.target.value })}
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-sm text-[#0F4C5C]"
+                  />
+                </div>
               </div>
 
-              {/* Operation Mode Toggle */}
               <div className="pt-2">
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-2">
+                <label className="text-xs font-bold text-[#3A6B74] block mb-2">
                   Mode Operasional Cabang
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -319,7 +410,7 @@ export const SettingsPage: React.FC = () => {
                       {
                         mode: 'resto',
                         title: 'Mode Resto (Dine-in)',
-                        desc: 'Pelayan input ke meja, Open Bill, bayar di akhir',
+                        desc: 'Pelayan input ke meja, Open Bill, Split Bill, bayar di akhir',
                       },
                       {
                         mode: 'cafe',
@@ -332,14 +423,14 @@ export const SettingsPage: React.FC = () => {
                       key={opt.mode}
                       type="button"
                       onClick={() => updateOutletField({ operationMode: opt.mode })}
-                      className={`text-left p-3 rounded-xl border-2 transition-all ${
+                      className={`text-left p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
                         outlet.operationMode === opt.mode
-                          ? 'border-[#D9632B] bg-[#FCECE3]'
-                          : 'border-[#E5DBCC] bg-[#FAF6F0] hover:border-[#D9632B]/40'
+                          ? 'border-[#187C81] bg-[#E0F7F4]'
+                          : 'border-[#A8DADC]/60 bg-[#F7FFFD] hover:border-[#2A9D8F]'
                       }`}
                     >
-                      <div className="text-xs font-extrabold">{opt.title}</div>
-                      <div className="text-[11px] text-[#6F5B4E] mt-0.5">{opt.desc}</div>
+                      <div className="text-xs font-extrabold text-[#0F4C5C]">{opt.title}</div>
+                      <div className="text-[11px] text-[#3A6B74] mt-0.5">{opt.desc}</div>
                     </button>
                   ))}
                 </div>
@@ -347,65 +438,65 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Pajak PB1, Service Charge, & Poin Member */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Save className="w-4 h-4 text-[#D9632B]" />
-              Pajak (PB1/PPN), Service Charge & Aturan Poin
+          {/* Pajak PBJT, Service Charge & Poin */}
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-2">
+              <Save className="w-4 h-4 text-[#187C81]" />
+              PBJT (UU HKPD No. 1/2022), Service Charge & Poin
             </h3>
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC]">
+              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#E0F7F4]/60 border border-[#A8DADC]">
                 <div>
-                  <div className="text-xs font-bold">Pajak Restoran (PB1 / PPN)</div>
-                  <div className="text-[11px] text-[#6F5B4E]">Otomatis dihitung pada total tagihan</div>
+                  <div className="text-xs font-extrabold text-[#0F4C5C]">PBJT Makanan & Minuman (Maks 10%)</div>
+                  <div className="text-[11px] text-[#3A6B74]">Dihitung dari DPP = (Subtotal − Diskon) + Service Charge</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
                     min={0}
-                    max={30}
+                    max={10}
                     value={outlet.taxRate}
-                    onChange={(e) => updateOutletField({ taxRate: Number(e.target.value) })}
-                    className="w-16 text-right rounded-lg border border-[#E5DBCC] bg-white px-2 py-1 text-xs font-bold tabular-nums"
+                    onChange={(e) => updateOutletField({ taxRate: Math.min(10, Math.max(0, Number(e.target.value))) })}
+                    className="w-16 text-right rounded-xl border border-[#A8DADC] bg-white px-2 py-1 text-xs font-bold tabular-nums text-[#0F4C5C]"
                   />
-                  <span className="text-xs font-bold">%</span>
+                  <span className="text-xs font-bold text-[#0F4C5C]">%</span>
                   <input
                     type="checkbox"
                     checked={outlet.taxEnabled}
                     onChange={(e) => updateOutletField({ taxEnabled: e.target.checked })}
-                    className="w-4 h-4 accent-[#D9632B]"
+                    className="w-4 h-4 accent-[#187C81]"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC]">
+              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#F7FFFD] border border-[#A8DADC]/70">
                 <div>
-                  <div className="text-xs font-bold">Service Charge</div>
-                  <div className="text-[11px] text-[#6F5B4E]">Umumnya aktif di Mode Resto dine-in</div>
+                  <div className="text-xs font-extrabold text-[#0F4C5C]">Service Charge (Permenaker 7/2016)</div>
+                  <div className="text-[11px] text-[#3A6B74]">Dihitung sebelum PBJT; terpisah dari omzet bersih</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
                     min={0}
-                    max={20}
+                    max={15}
                     value={outlet.serviceChargeRate}
-                    onChange={(e) => updateOutletField({ serviceChargeRate: Number(e.target.value) })}
-                    className="w-16 text-right rounded-lg border border-[#E5DBCC] bg-white px-2 py-1 text-xs font-bold tabular-nums"
+                    onChange={(e) => updateOutletField({ serviceChargeRate: Math.min(15, Math.max(0, Number(e.target.value))) })}
+                    className="w-16 text-right rounded-xl border border-[#A8DADC] bg-white px-2 py-1 text-xs font-bold tabular-nums text-[#0F4C5C]"
                   />
-                  <span className="text-xs font-bold">%</span>
+                  <span className="text-xs font-bold text-[#0F4C5C]">%</span>
                   <input
                     type="checkbox"
                     checked={outlet.serviceChargeEnabled}
                     onChange={(e) => updateOutletField({ serviceChargeEnabled: e.target.checked })}
-                    className="w-4 h-4 accent-[#D9632B]"
+                    className="w-4 h-4 accent-[#187C81]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3 pt-1">
-                <div className="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC]">
-                  <label className="text-[11px] font-bold text-[#6F5B4E] block mb-1">
+                <div className="p-3.5 rounded-2xl bg-[#F7FFFD] border border-[#A8DADC]/70">
+                  <label className="text-[11px] font-bold text-[#3A6B74] block mb-1">
                     Dapat 1 Poin setiap (Rp)
                   </label>
                   <input
@@ -413,11 +504,11 @@ export const SettingsPage: React.FC = () => {
                     step={1000}
                     value={outlet.pointEarnUnit}
                     onChange={(e) => updateOutletField({ pointEarnUnit: Number(e.target.value) || 10000 })}
-                    className="w-full rounded-lg border border-[#E5DBCC] bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums"
+                    className="w-full rounded-xl border border-[#A8DADC] bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums text-[#0F4C5C]"
                   />
                 </div>
-                <div className="p-3 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC]">
-                  <label className="text-[11px] font-bold text-[#6F5B4E] block mb-1">
+                <div className="p-3.5 rounded-2xl bg-[#F7FFFD] border border-[#A8DADC]/70">
+                  <label className="text-[11px] font-bold text-[#3A6B74] block mb-1">
                     Nilai Tukar 1 Poin (Rp)
                   </label>
                   <input
@@ -425,7 +516,7 @@ export const SettingsPage: React.FC = () => {
                     step={500}
                     value={outlet.pointRedeemValue}
                     onChange={(e) => updateOutletField({ pointRedeemValue: Number(e.target.value) || 1000 })}
-                    className="w-full rounded-lg border border-[#E5DBCC] bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums"
+                    className="w-full rounded-xl border border-[#A8DADC] bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums text-[#0F4C5C]"
                   />
                 </div>
               </div>
@@ -433,40 +524,40 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* QRIS Statis */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <QrCode className="w-4 h-4 text-[#D9632B]" />
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-[#187C81]" />
               QRIS Statis Outlet
             </h3>
             <div className="flex flex-col sm:flex-row gap-4 items-center">
               <img
                 src={outlet.qrisImageUrl}
                 alt="QRIS Outlet"
-                className="w-32 h-32 rounded-xl border border-[#E5DBCC] bg-white p-1.5 object-contain shrink-0"
+                className="w-32 h-32 rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] p-1.5 object-contain shrink-0"
               />
               <div className="space-y-2.5 w-full">
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Label / NMID QRIS</label>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Label / NMID QRIS</label>
                   <input
                     value={outlet.qrisLabel}
                     onChange={(e) => updateOutletField({ qrisLabel: e.target.value })}
-                    className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs font-semibold text-[#0F4C5C]"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">
-                    Upload Gambar QRIS ke Neon Object Storage (PNG/JPG)
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">
+                    Upload QRIS ke Neon Object Storage (PNG/JPG/WEBP, maks 2 MB)
                   </label>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp"
                     disabled={uploadingQris}
                     onChange={handleQrisUpload}
-                    className="block w-full text-xs text-[#6F5B4E] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#FCECE3] file:text-[#BA4E1B]"
+                    className="block w-full text-xs text-[#3A6B74] file:mr-3 file:py-1.5 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold file:bg-[#E0F7F4] file:text-[#0F4C5C]"
                   />
                   {uploadingQris && (
-                    <div className="text-[11px] font-bold text-[#D9632B] mt-1">
-                      Mengunggah ke bucket Neon Object Storage...
+                    <div className="text-[11px] font-bold text-[#187C81] mt-1">
+                      Mengunggah aman ke Neon Object Storage...
                     </div>
                   )}
                 </div>
@@ -475,24 +566,24 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Printer Thermal & Struk */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 space-y-4">
-            <h3 className="font-bold text-sm flex items-center gap-2">
-              <Printer className="w-4 h-4 text-[#D9632B]" />
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-2">
+              <Printer className="w-4 h-4 text-[#187C81]" />
               Pengaturan Struk Thermal
             </h3>
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-1.5">Ukuran Kertas Thermal</label>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1.5">Ukuran Kertas Thermal</label>
                 <div className="flex gap-2">
                   {([58, 80] as const).map((w) => (
                     <button
                       key={w}
                       type="button"
                       onClick={() => updateOutletField({ receiptPaperWidth: w })}
-                      className={`flex-1 py-2 rounded-xl text-xs font-bold border-2 ${
+                      className={`flex-1 py-2.5 rounded-full text-xs font-bold border-2 cursor-pointer ${
                         outlet.receiptPaperWidth === w
-                          ? 'border-[#D9632B] bg-[#FCECE3] text-[#BA4E1B]'
-                          : 'border-[#E5DBCC] bg-[#FAF6F0] text-[#5A4638]'
+                          ? 'border-[#187C81] bg-[#E0F7F4] text-[#0F4C5C]'
+                          : 'border-[#A8DADC]/60 bg-[#F7FFFD] text-[#3A6B74]'
                       }`}
                     >
                       {w}mm Thermal
@@ -501,12 +592,12 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <div>
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Footer Struk</label>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1">Footer Struk</label>
                 <textarea
                   rows={2}
                   value={outlet.receiptFooter}
                   onChange={(e) => updateOutletField({ receiptFooter: e.target.value })}
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs text-[#0F4C5C]"
                 />
               </div>
             </div>
@@ -517,21 +608,20 @@ export const SettingsPage: React.FC = () => {
       {/* TAB 2: MASTER MENU & CATEGORIES */}
       {tab === 'menu' && (
         <div className="space-y-5">
-          {/* Categories & Station Routing */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5">
-            <h3 className="font-bold text-sm mb-3">Kategori & Routing Station (Dapur / Bar)</h3>
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] mb-3">Kategori & Routing Station (Dapur / Bar)</h3>
             <div className="flex flex-wrap gap-2 mb-4">
               {categories.map((c) => (
                 <span
                   key={c.id}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC] text-xs font-semibold"
+                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#F7FFFD] border border-[#A8DADC] text-xs font-bold text-[#0F4C5C]"
                 >
                   <span>{c.name}</span>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
                       c.station === 'kitchen'
-                        ? 'bg-[#FCECE3] text-[#BA4E1B]'
-                        : 'bg-[#E8F5ED] text-[#2F7D4E]'
+                        ? 'bg-[#0F4C5C] text-[#A8DADC]'
+                        : 'bg-[#E0F7F4] text-[#187C81]'
                     }`}
                   >
                     {c.station === 'kitchen' ? 'Dapur' : c.station === 'bar' ? 'Bar' : 'Umum'}
@@ -544,12 +634,12 @@ export const SettingsPage: React.FC = () => {
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 placeholder="Nama kategori baru (mis. Dessert)"
-                className="flex-1 min-w-[200px] rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs"
+                className="flex-1 min-w-[200px] rounded-full border border-[#A8DADC] bg-[#F7FFFD] px-4 py-2 text-xs text-[#0F4C5C]"
               />
               <select
                 value={catStation}
                 onChange={(e) => setCatStation(e.target.value as StationType)}
-                className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+                className="rounded-full border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs font-bold text-[#0F4C5C]"
               >
                 <option value="kitchen">Routing → Dapur</option>
                 <option value="bar">Routing → Bar</option>
@@ -557,20 +647,20 @@ export const SettingsPage: React.FC = () => {
               </select>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#2B1D14] text-white text-xs font-bold hover:bg-[#3E2B1E]"
+                className="px-4 py-2 rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-xs font-bold hover:bg-[#187C81] cursor-pointer"
               >
                 + Kategori
               </button>
             </form>
           </div>
 
-          {/* Menu Items Table */}
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5">
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-sm">Daftar Menu ({menuItems.length})</h3>
+              <h3 className="font-extrabold text-sm text-[#0F4C5C]">Daftar Menu ({menuItems.length})</h3>
               <button
+                type="button"
                 onClick={() => setShowNewMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D9632B] text-white text-xs font-bold hover:bg-[#BA4E1B]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-bold hover:bg-[#0F4C5C] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tambah Menu
@@ -580,14 +670,14 @@ export const SettingsPage: React.FC = () => {
             {showNewMenu && (
               <form
                 onSubmit={handleAddMenu}
-                className="mb-4 p-4 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                className="mb-4 p-4 rounded-3xl bg-[#E0F7F4]/50 border border-[#A8DADC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
               >
                 <input
                   required
                   value={menuName}
                   onChange={(e) => setMenuName(e.target.value)}
                   placeholder="Nama menu (mis. Mie Goreng Jawa)"
-                  className="rounded-xl border border-[#E5DBCC] bg-white px-3 py-2 text-xs font-semibold"
+                  className="rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F4C5C]"
                 />
                 <input
                   required
@@ -595,12 +685,12 @@ export const SettingsPage: React.FC = () => {
                   value={menuPrice}
                   onChange={(e) => setMenuPrice(e.target.value)}
                   placeholder="Harga (Rp)"
-                  className="rounded-xl border border-[#E5DBCC] bg-white px-3 py-2 text-xs font-semibold tabular-nums"
+                  className="rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-xs font-semibold tabular-nums text-[#0F4C5C]"
                 />
                 <select
                   value={menuCategoryId || categories[0]?.id || ''}
                   onChange={(e) => setMenuCategoryId(e.target.value)}
-                  className="rounded-xl border border-[#E5DBCC] bg-white px-3 py-2 text-xs font-semibold"
+                  className="rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F4C5C]"
                 >
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -610,7 +700,7 @@ export const SettingsPage: React.FC = () => {
                 </select>
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#2B1D14] text-white text-xs font-bold px-4 py-2 hover:bg-[#3E2B1E]"
+                  className="rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-xs font-bold px-4 py-2 hover:bg-[#187C81] cursor-pointer"
                 >
                   Simpan Menu
                 </button>
@@ -620,32 +710,40 @@ export const SettingsPage: React.FC = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#E5DBCC] text-[#6F5B4E]">
-                    <th className="py-2 pr-3">Menu</th>
-                    <th className="py-2 px-3">Kategori</th>
-                    <th className="py-2 px-3 text-right">Harga</th>
-                    <th className="py-2 px-3 text-center">Tersedia</th>
-                    <th className="py-2 pl-3 text-right">Aksi</th>
+                  <tr className="border-b border-[#A8DADC]/60 text-[#3A6B74]">
+                    <th className="py-2.5 pr-3">Menu</th>
+                    <th className="py-2.5 px-3">Kategori</th>
+                    <th className="py-2.5 px-3 text-right">Harga</th>
+                    <th className="py-2.5 px-3 text-center">Tersedia</th>
+                    <th className="py-2.5 pl-3 text-right">Aksi</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EDE5D8]">
+                <tbody className="divide-y divide-[#E0F7F4]">
                   {menuItems.map((m) => {
                     const cat = categories.find((c) => c.id === m.categoryId);
                     return (
                       <tr key={m.id}>
                         <td className="py-2.5 pr-3">
-                          <div className="font-bold text-[#2B1D14]">{m.name}</div>
-                          <div className="text-[11px] text-[#6F5B4E]">{m.sku} • {m.variants.length} varian</div>
+                          <div className="font-bold text-[#0F4C5C]">{m.name}</div>
+                          <div className="text-[11px] text-[#3A6B74]">
+                            {m.sku} • {m.variants.length} varian
+                          </div>
                         </td>
-                        <td className="py-2.5 px-3">{cat?.name ?? '-'}</td>
-                        <td className="py-2.5 px-3 text-right font-bold tabular-nums">{formatIDR(m.price)}</td>
+                        <td className="py-2.5 px-3 text-[#3A6B74]">{cat?.name ?? '-'}</td>
+                        <td className="py-2.5 px-3 text-right font-extrabold tabular-nums text-[#0F4C5C]">
+                          {formatIDR(m.price)}
+                        </td>
                         <td className="py-2.5 px-3 text-center">
                           <button
-                            onClick={() => db.menuItems.update(m.id, { isAvailable: !m.isAvailable })}
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                            type="button"
+                            onClick={async () => {
+                              await db.menuItems.update(m.id, { isAvailable: !m.isAvailable });
+                              scheduleCloudWorkspaceSync();
+                            }}
+                            className={`px-3 py-1 rounded-full text-[10px] font-bold cursor-pointer ${
                               m.isAvailable
-                                ? 'bg-[#E8F5ED] text-[#2F7D4E]'
-                                : 'bg-[#FDECEB] text-[#C23B2B]'
+                                ? 'bg-[#E0F7F4] text-[#0F4C5C]'
+                                : 'bg-[#FEE2E2] text-[#991B1B]'
                             }`}
                           >
                             {m.isAvailable ? 'Aktif' : 'Habis'}
@@ -653,8 +751,13 @@ export const SettingsPage: React.FC = () => {
                         </td>
                         <td className="py-2.5 pl-3 text-right">
                           <button
-                            onClick={() => db.menuItems.delete(m.id)}
-                            className="p-1.5 rounded-lg text-[#C23B2B] hover:bg-[#FDECEB]"
+                            type="button"
+                            aria-label={`Hapus menu ${m.name}`}
+                            onClick={async () => {
+                              await db.menuItems.delete(m.id);
+                              scheduleCloudWorkspaceSync();
+                            }}
+                            className="p-1.5 rounded-full text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
                             title="Hapus menu"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -670,142 +773,242 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: OFFLINE OUTBOX LOG & RESET */}
+      {/* TAB 3: MULTI-USER STAFF ACCOUNTS (Lakebase Postgres) */}
+      {tab === 'staff' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <form
+            onSubmit={handleCreateStaff}
+            className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#0F4C5C]">
+              <ShieldCheck className="w-4 h-4 text-[#187C81]" />
+              Tambah / Reset Akun Staf POS (Lakebase Postgres)
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1">Nama Lengkap Staf</label>
+                <input
+                  required
+                  value={staffName}
+                  onChange={(e) => setStaffName(e.target.value)}
+                  placeholder="Contoh: Reza Gunawan"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs font-semibold text-[#0F4C5C]"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1">Email Login</label>
+                <input
+                  required
+                  type="email"
+                  value={staffEmail}
+                  onChange={(e) => setStaffEmail(e.target.value)}
+                  placeholder="reza@hone-demo.id"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs text-[#0F4C5C]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Peran RBAC</label>
+                  <select
+                    value={staffRole}
+                    onChange={(e) => setStaffRole(e.target.value as UserRole)}
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs font-bold text-[#0F4C5C]"
+                  >
+                    {authUser?.role === 'owner' && <option value="owner">Owner</option>}
+                    <option value="manager">Manager Outlet</option>
+                    <option value="cashier">Kasir & Pelayan</option>
+                    <option value="kitchen">Dapur & Bar (KDS)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">PIN Akses (4–8 Digit)</label>
+                  <input
+                    required
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={staffPin}
+                    onChange={(e) => setStaffPin(e.target.value.replace(/[^0-9]/g, ''))}
+                    placeholder="Contoh: 5678"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs font-extrabold tracking-widest text-[#0F4C5C]"
+                  />
+                </div>
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingStaff}
+              className="w-full py-2.5 rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-extrabold hover:bg-[#0F4C5C] disabled:opacity-60 cursor-pointer"
+            >
+              {savingStaff ? 'Menyimpan ke Postgres...' : 'Simpan Akun Staf'}
+            </button>
+          </form>
+
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-3">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C]">Daftar Akun Aktif ({staffAccounts.length})</h3>
+            <div className="space-y-2">
+              {staffAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="p-3.5 rounded-2xl bg-[#F7FFFD] border border-[#A8DADC]/60 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <div className="font-extrabold text-[#0F4C5C]">{acc.display_name}</div>
+                    <div className="text-[11px] font-mono text-[#3A6B74]">{acc.email}</div>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-[#E0F7F4] text-[#187C81] text-[10px] font-extrabold uppercase">
+                    {acc.role}
+                  </span>
+                </div>
+              ))}
+              {staffAccounts.length === 0 && (
+                <div className="text-xs text-[#3A6B74] py-6 text-center">
+                  Memuat daftar akun staf dari Lakebase Postgres...
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: OFFLINE OUTBOX LOG & CLOUD STATUS */}
       {tab === 'sync' && (
         <div className="space-y-4">
           {isNeonApiConfigured && (
-            <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-sm">Koneksi Neon Cloud Backend</h3>
-                <p className="text-xs text-[#6F5B4E]">
-                  Lakebase Postgres • Neon Functions (`posapi`) • Object Storage (`uploads`) • AI Gateway • Realtime
+                <h3 className="font-extrabold text-sm text-[#0F4C5C]">Koneksi Neon Cloud Backend</h3>
+                <p className="text-xs text-[#3A6B74]">
+                  Lakebase Postgres • Neon Functions (posapi) • Object Storage (uploads) • AI Gateway • Realtime
                 </p>
                 {neonHealth && (
                   <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
-                    <span className="px-2 py-0.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E]">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C]">
                       Postgres: {neonHealth.postgres.database} ({neonHealth.branch})
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E]">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C]">
                       Storage: {neonHealth.services.objectStorage ? 'Aktif' : 'Off'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E]">
-                      AI Gateway: {neonHealth.services.aiGateway ? 'Aktif' : 'Off'}
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C]">
+                      Analytics: {neonHealth.services.aiGateway ? 'Aktif' : 'Off'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E]">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C]">
                       Realtime: {neonHealth.services.realtime ? 'Aktif' : 'Off'}
                     </span>
                   </div>
                 )}
               </div>
               <button
+                type="button"
                 onClick={handleCheckNeonHealth}
                 disabled={checkingHealth}
-                className="px-4 py-2 rounded-xl bg-[#2B1D14] text-white text-xs font-bold hover:bg-[#3E2B1E] shrink-0"
+                className="px-5 py-2.5 rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-xs font-bold hover:bg-[#187C81] shrink-0 cursor-pointer"
               >
                 {checkingHealth ? 'Memeriksa...' : 'Tes Koneksi Neon'}
               </button>
             </div>
           )}
 
-          <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-bold text-sm">Offline-First Outbox Queue (Dexie.js → Cloud)</h3>
-              <p className="text-xs text-[#6F5B4E]">
-                Setiap mutasi offline disimpan dengan <code className="font-mono">idempotencyKey</code> unik agar tidak pernah terduplikasi saat sync ulang.
-              </p>
+          <div className="bg-white border border-[#A8DADC]/70 rounded-[28px] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-sm text-[#0F4C5C]">Offline-First Outbox Queue (Dexie.js → Cloud)</h3>
+                <p className="text-xs text-[#3A6B74]">
+                  Setiap mutasi offline disimpan dengan kunci idempotensi unik agar tidak terduplikasi saat sinkronisasi ulang.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetDemoData}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DC2626]/40 text-[#991B1B] text-xs font-bold hover:bg-[#FEE2E2] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Data Demo
+              </button>
             </div>
-            <button
-              onClick={handleResetDemoData}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C23B2B]/40 text-[#C23B2B] text-xs font-bold hover:bg-[#FDECEB]"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Data Demo
-            </button>
-          </div>
 
-          {outboxList.length === 0 ? (
-            <div className="text-center py-8 text-xs text-[#6F5B4E]">
-              Belum ada catatan antrean sync. Buat transaksi di menu Kasir (bisa coba nyalakan tombol Offline di kanan atas!) untuk melihat antrean Outbox bekerja.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#E5DBCC] text-[#6F5B4E]">
-                    <th className="py-2 pr-3">Entitas</th>
-                    <th className="py-2 px-3">Idempotency Key</th>
-                    <th className="py-2 px-3">Status</th>
-                    <th className="py-2 pl-3 text-right">Waktu</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDE5D8]">
-                  {outboxList.map((row) => (
-                    <tr key={row.id}>
-                      <td className="py-2 pr-3 font-bold uppercase text-[11px]">{row.entityType}</td>
-                      <td className="py-2 px-3 font-mono text-[11px] text-[#6F5B4E]">{row.idempotencyKey}</td>
-                      <td className="py-2 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            row.status === 'synced'
-                              ? 'bg-[#E8F5ED] text-[#2F7D4E]'
-                              : row.status === 'failed'
-                              ? 'bg-[#FDECEB] text-[#C23B2B]'
-                              : 'bg-[#FEF3C7] text-[#92400E]'
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="py-2 pl-3 text-right font-mono text-[11px]">
-                        {new Date(row.createdAt).toLocaleTimeString('id-ID')}
-                      </td>
+            {outboxList.length === 0 ? (
+              <div className="text-center py-8 text-xs text-[#3A6B74]">
+                Belum ada catatan antrean sync. Buat transaksi di menu Kasir untuk melihat antrean Outbox bekerja.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#A8DADC]/60 text-[#3A6B74]">
+                      <th className="py-2 pr-3">Entitas</th>
+                      <th className="py-2 px-3">Idempotency Key</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 pl-3 text-right">Waktu</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody className="divide-y divide-[#E0F7F4]">
+                    {outboxList.map((row) => (
+                      <tr key={row.id}>
+                        <td className="py-2 pr-3 font-bold uppercase text-[11px] text-[#0F4C5C]">{row.entityType}</td>
+                        <td className="py-2 px-3 font-mono text-[11px] text-[#3A6B74]">{row.idempotencyKey}</td>
+                        <td className="py-2 px-3">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              row.status === 'synced'
+                                ? 'bg-[#E0F7F4] text-[#0F4C5C]'
+                                : row.status === 'failed'
+                                ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                : 'bg-[#FEF3C7] text-[#92400E]'
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="py-2 pl-3 text-right font-mono text-[11px] text-[#3A6B74]">
+                          {new Date(row.createdAt).toLocaleTimeString('id-ID')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* New Outlet Modal */}
       {showNewOutlet && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#0F4C5C]/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateOutlet}
-            className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 w-full max-w-md space-y-4 shadow-xl"
+            className="bg-[#F7FFFD] border border-[#A8DADC] rounded-[28px] p-5 w-full max-w-md space-y-4 shadow-2xl"
           >
-            <h3 className="font-extrabold text-base">Tambah Cabang Baru (Multi-Outlet)</h3>
+            <h3 className="font-extrabold text-base text-[#0F4C5C]">Tambah Cabang Baru (Multi-Outlet)</h3>
             <div className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Nama Outlet</label>
+                <label className="text-xs font-bold text-[#3A6B74] block mb-1">Nama Outlet</label>
                 <input
                   required
                   value={newOutletName}
                   onChange={(e) => setNewOutletName(e.target.value)}
                   placeholder="Contoh: H One Coffee — Senopati"
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-sm text-[#0F4C5C]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Kode Cabang</label>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Kode Cabang</label>
                   <input
                     value={newOutletCode}
                     onChange={(e) => setNewOutletCode(e.target.value)}
                     placeholder="SNP"
                     maxLength={4}
-                    className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm font-mono uppercase"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-sm font-mono uppercase text-[#0F4C5C]"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-[#6F5B4E] block mb-1">Mode Awal</label>
+                  <label className="text-xs font-bold text-[#3A6B74] block mb-1">Mode Awal</label>
                   <select
                     value={newOutletMode}
                     onChange={(e) => setNewOutletMode(e.target.value as OperationMode)}
-                    className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm font-semibold"
+                    className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3 py-2 text-xs font-bold text-[#0F4C5C]"
                   >
                     <option value="resto">Mode Resto</option>
                     <option value="cafe">Mode Cafe</option>
@@ -813,17 +1016,17 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowNewOutlet(false)}
-                className="px-4 py-2 rounded-xl border border-[#E5DBCC] text-xs font-bold"
+                className="px-4 py-2 rounded-full border border-[#A8DADC] bg-white text-[#0F4C5C] text-xs font-bold cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#D9632B] text-white text-xs font-bold hover:bg-[#BA4E1B]"
+                className="px-5 py-2 rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-bold hover:bg-[#0F4C5C] cursor-pointer"
               >
                 Buat Cabang
               </button>

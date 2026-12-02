@@ -64,6 +64,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   }, [memberQuery, members]);
 
   const rawSubtotal = items.reduce((sum, i) => sum + i.lineTotal, 0);
+  const totalQty = items.reduce((sum, i) => sum + i.qty, 0);
   const activeVoucher = PROMO_VOUCHERS.find(
     (v) => v.code === voucherCode.toUpperCase() && rawSubtotal >= v.minSubtotal
   );
@@ -118,15 +119,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-t-3xl sm:rounded-2xl w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#0F4C5C]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-[#F7FFFD] border border-[#A8DADC] rounded-t-[28px] sm:rounded-[28px] w-full max-w-xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#E5DBCC] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#A8DADC]/50 bg-[#E0F7F4]/60 flex items-center justify-between">
           <div>
-            <h3 className="font-extrabold text-base">Pembayaran Kasir</h3>
-            <p className="text-xs text-[#6F5B4E]">{items.length} jenis item • {outlet.name}</p>
+            <h3 className="font-extrabold text-base text-[#0F4C5C]">Pembayaran Kasir</h3>
+            <p className="text-xs text-[#3A6B74]">
+              {totalQty} item • {outlet.name}
+            </p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-xl hover:bg-[#F3ECE1]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal pembayaran"
+            className="p-1.5 rounded-full hover:bg-[#E0F7F4] text-[#0F4C5C] cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -134,19 +142,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 pb-7 space-y-5">
           {/* Member & Redeem Points */}
-          <div className="p-3.5 rounded-2xl bg-[#FAF6F0] border border-[#E5DBCC] space-y-2.5">
+          <div className="p-4 rounded-3xl bg-[#E0F7F4]/60 border border-[#A8DADC]/70 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold flex items-center gap-1.5">
-                <UserSearch className="w-4 h-4 text-[#D9632B]" />
+              <span className="text-xs font-extrabold text-[#0F4C5C] flex items-center gap-1.5">
+                <UserSearch className="w-4 h-4 text-[#187C81]" />
                 Member & Poin
               </span>
               {activeMember && (
                 <button
+                  type="button"
                   onClick={() => {
                     setSelectedMemberId(null);
                     setRedeemPoints(0);
                   }}
-                  className="text-[11px] font-bold text-[#C23B2B] hover:underline"
+                  className="text-[11px] font-bold text-[#B91C1C] hover:underline cursor-pointer"
                 >
                   Lepas Member
                 </button>
@@ -155,19 +164,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
             {activeMember ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between bg-white rounded-xl px-3 py-2 border border-[#E5DBCC]">
+                <div className="flex items-center justify-between bg-white rounded-2xl px-3.5 py-2.5 border border-[#A8DADC]/70">
                   <div>
-                    <div className="text-xs font-bold">{activeMember.name}</div>
-                    <div className="text-[11px] text-[#6F5B4E] font-mono">{activeMember.phone}</div>
+                    <div className="text-xs font-extrabold text-[#0F4C5C]">{activeMember.name}</div>
+                    <div className="text-[11px] text-[#3A6B74] font-mono">{activeMember.phone}</div>
                   </div>
-                  <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#FCECE3] text-[#BA4E1B] tabular-nums">
+                  <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-[#E0F7F4] text-[#187C81] tabular-nums">
                     {activeMember.points} Poin
                   </span>
                 </div>
                 {maxRedeemablePoints > 0 && (
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#6F5B4E] flex items-center gap-1">
-                      <Gift className="w-3.5 h-3.5 text-[#D9632B]" />
+                    <span className="text-[#3A6B74] flex items-center gap-1 font-medium">
+                      <Gift className="w-3.5 h-3.5 text-[#187C81]" />
                       Tukar poin (1 poin = {formatIDR(outlet.pointRedeemValue)})
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -177,12 +186,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         max={maxRedeemablePoints}
                         value={clampedRedeemPoints}
                         onChange={(e) => setRedeemPoints(Math.max(0, Number(e.target.value)))}
-                        className="w-16 text-right rounded-lg border border-[#E5DBCC] bg-white px-2 py-1 text-xs font-bold tabular-nums"
+                        className="w-16 text-right rounded-xl border border-[#A8DADC] bg-white px-2 py-1 text-xs font-bold tabular-nums text-[#0F4C5C]"
                       />
                       <button
                         type="button"
                         onClick={() => setRedeemPoints(maxRedeemablePoints)}
-                        className="px-2 py-1 rounded-lg bg-[#2B1D14] text-white text-[10px] font-bold"
+                        className="px-3 py-1 rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-[10px] font-bold cursor-pointer"
                       >
                         Pakai Semua
                       </button>
@@ -195,11 +204,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <input
                   value={memberQuery}
                   onChange={(e) => setMemberQuery(e.target.value)}
-                  placeholder="Cari No. HP / nama member (mis. 0812...)"
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-white px-3 py-2 text-xs"
+                  placeholder="Cari No. HP / nama member (mis. 0811...)"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-xs text-[#0F4C5C]"
                 />
                 {filteredMembers.length > 0 && (
-                  <div className="mt-1.5 bg-white border border-[#E5DBCC] rounded-xl divide-y divide-[#EDE5D8] overflow-hidden">
+                  <div className="mt-1.5 bg-white border border-[#A8DADC] rounded-2xl divide-y divide-[#E0F7F4] overflow-hidden">
                     {filteredMembers.map((m) => (
                       <button
                         key={m.id}
@@ -208,13 +217,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           setSelectedMemberId(m.id);
                           setMemberQuery('');
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-[#FAF6F0] flex items-center justify-between text-xs"
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-[#E0F7F4]/60 flex items-center justify-between text-xs cursor-pointer"
                       >
                         <div>
-                          <span className="font-bold">{m.name}</span>
-                          <span className="text-[#6F5B4E] ml-2 font-mono">{m.phone}</span>
+                          <span className="font-bold text-[#0F4C5C]">{m.name}</span>
+                          <span className="text-[#3A6B74] ml-2 font-mono">{m.phone}</span>
                         </div>
-                        <span className="font-bold text-[#D9632B]">{m.points} pts</span>
+                        <span className="font-extrabold text-[#187C81]">{m.points} pts</span>
                       </button>
                     ))}
                   </div>
@@ -225,8 +234,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {/* Promo Voucher */}
           <div className="space-y-2">
-            <div className="text-xs font-bold flex items-center gap-1.5 text-[#6F5B4E]">
-              <Tag className="w-3.5 h-3.5 text-[#D9632B]" />
+            <div className="text-xs font-bold flex items-center gap-1.5 text-[#3A6B74]">
+              <Tag className="w-3.5 h-3.5 text-[#187C81]" />
               Voucher Promo
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -239,10 +248,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="button"
                     disabled={!eligible}
                     onClick={() => setVoucherCode(active ? '' : v.code)}
-                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all disabled:opacity-40 ${
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all disabled:opacity-40 cursor-pointer ${
                       active
-                        ? 'bg-[#2F7D4E] text-white border-[#2F7D4E]'
-                        : 'bg-[#FAF6F0] border-[#E5DBCC] text-[#2B1D14] hover:bg-[#EDE5D8]'
+                        ? 'bg-[#2A9D8F] text-white border-[#2A9D8F]'
+                        : 'bg-white border-[#A8DADC] text-[#0F4C5C] hover:bg-[#E0F7F4]'
                     }`}
                   >
                     {v.code} • {v.type === 'percent' ? `${v.value}%` : formatIDR(v.value)}
@@ -254,7 +263,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {/* Payment Method Selector */}
           <div className="space-y-2.5">
-            <div className="text-xs font-bold text-[#6F5B4E]">Metode Pembayaran</div>
+            <div className="text-xs font-bold text-[#3A6B74]">Metode Pembayaran</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(
                 [
@@ -270,13 +279,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setPaymentMethod(m.id)}
-                    className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border-2 text-xs font-bold transition-all ${
+                    className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl border-2 text-xs font-bold transition-all cursor-pointer ${
                       paymentMethod === m.id
-                        ? 'border-[#D9632B] bg-[#FCECE3] text-[#BA4E1B]'
-                        : 'border-[#E5DBCC] bg-[#FAF6F0] text-[#5A4638]'
+                        ? 'border-[#187C81] bg-[#E0F7F4] text-[#0F4C5C]'
+                        : 'border-[#A8DADC]/50 bg-white text-[#3A6B74]'
                     }`}
                   >
-                    <Icon className="w-5 h-5" />
+                    <Icon className="w-5 h-5 text-[#187C81]" />
                     <span>{m.label}</span>
                   </button>
                 );
@@ -286,30 +295,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
           {/* Payment Method Details */}
           {paymentMethod === 'qris' && (
-            <div className="p-4 rounded-2xl bg-white border border-[#E5DBCC] flex flex-col items-center text-center space-y-2">
+            <div className="p-4 rounded-3xl bg-white border border-[#A8DADC] flex flex-col items-center text-center space-y-2">
               <img
                 src={outlet.qrisImageUrl}
                 alt="QRIS Statis Outlet"
-                className="w-40 h-40 object-contain rounded-xl border border-[#E5DBCC] p-2"
+                className="w-40 h-40 object-contain rounded-2xl border border-[#A8DADC] p-2 bg-[#F7FFFD]"
               />
-              <div className="text-xs font-bold">{outlet.qrisLabel}</div>
-              <div className="text-xs text-[#6F5B4E]">
+              <div className="text-xs font-extrabold text-[#0F4C5C]">{outlet.qrisLabel}</div>
+              <div className="text-xs text-[#3A6B74]">
                 Minta pelanggan scan QRIS lalu masukkan nominal{' '}
-                <strong className="text-[#D9632B] tabular-nums">{formatIDR(totals.grandTotal)}</strong>
+                <strong className="text-[#187C81] tabular-nums">{formatIDR(totals.grandTotal)}</strong>
               </div>
             </div>
           )}
 
           {paymentMethod === 'cash' && (
-            <div className="p-4 rounded-2xl bg-[#FAF6F0] border border-[#E5DBCC] space-y-3">
+            <div className="p-4 rounded-3xl bg-[#E0F7F4]/60 border border-[#A8DADC] space-y-3">
               <div>
-                <label className="text-xs font-bold text-[#6F5B4E] block mb-1">Uang Diterima (Rp)</label>
+                <label className="text-xs font-bold text-[#0F4C5C] block mb-1">Uang Diterima (Rp)</label>
                 <input
                   type="number"
                   value={cashTenderedStr}
                   onChange={(e) => setCashTenderedStr(e.target.value)}
                   placeholder={String(totals.grandTotal)}
-                  className="w-full rounded-xl border border-[#E5DBCC] bg-white px-3.5 py-2.5 text-base font-extrabold tabular-nums"
+                  className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2.5 text-base font-extrabold tabular-nums text-[#0F4C5C]"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -318,22 +327,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     key={amt}
                     type="button"
                     onClick={() => setCashTenderedStr(String(amt))}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-[#E5DBCC] text-xs font-bold hover:border-[#D9632B] tabular-nums"
+                    className="px-3.5 py-1.5 rounded-full bg-white border border-[#A8DADC] text-xs font-bold text-[#0F4C5C] hover:border-[#187C81] tabular-nums cursor-pointer"
                   >
                     {amt === totals.grandTotal ? 'Uang Pas' : formatIDR(amt)}
                   </button>
                 ))}
               </div>
               <div className="flex items-center justify-between pt-1 text-sm font-extrabold">
-                <span>Kembalian</span>
-                <span className="text-[#2F7D4E] tabular-nums">{formatIDR(changeAmount)}</span>
+                <span className="text-[#0F4C5C]">Kembalian</span>
+                <span className="text-[#187C81] tabular-nums">{formatIDR(changeAmount)}</span>
               </div>
             </div>
           )}
 
-          {/* Breakdown Summary */}
-          <div className="p-4 rounded-2xl bg-[#2B1D14] text-[#F7F3EC] space-y-1.5 text-xs">
-            <div className="flex justify-between text-[#D8CBB8]">
+          {/* Breakdown Summary — Deep Petroleum Teal Container */}
+          <div className="p-4 rounded-3xl bg-[#0F4C5C] text-[#F7FFFD] space-y-1.5 text-xs">
+            <div className="flex justify-between text-[#A8DADC]">
               <span>Subtotal</span>
               <span className="tabular-nums">{formatIDR(totals.subtotal)}</span>
             </div>
@@ -350,30 +359,36 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
             )}
             {totals.serviceChargeAmount > 0 && (
-              <div className="flex justify-between text-[#D8CBB8]">
+              <div className="flex justify-between text-[#E0F7F4]">
                 <span>Service Charge ({outlet.serviceChargeRate}%)</span>
                 <span className="tabular-nums">{formatIDR(totals.serviceChargeAmount)}</span>
               </div>
             )}
             {totals.taxAmount > 0 && (
-              <div className="flex justify-between text-[#D8CBB8]">
-                <span>PB1 / Pajak ({outlet.taxRate}%)</span>
-                <span className="tabular-nums">{formatIDR(totals.taxAmount)}</span>
-              </div>
+              <>
+                <div className="flex justify-between text-[#A8DADC]/90 text-[11px]">
+                  <span>DPP (Dasar Pengenaan Pajak)</span>
+                  <span className="tabular-nums">{formatIDR(totals.dppAmount)}</span>
+                </div>
+                <div className="flex justify-between text-[#E0F7F4]">
+                  <span>PBJT ({outlet.taxRate}% — UU HKPD)</span>
+                  <span className="tabular-nums">{formatIDR(totals.taxAmount)}</span>
+                </div>
+              </>
             )}
-            <div className="border-t border-white/15 pt-2 mt-1 flex justify-between text-base font-extrabold">
+            <div className="border-t border-white/15 pt-2.5 mt-1.5 flex justify-between text-base font-extrabold">
               <span>Total Tagihan</span>
-              <span className="text-[#FDBA74] tabular-nums">{formatIDR(totals.grandTotal)}</span>
+              <span className="text-[#A8DADC] tabular-nums">{formatIDR(totals.grandTotal)}</span>
             </div>
           </div>
         </div>
 
         {/* Footer Confirm */}
-        <div className="p-4 border-t border-[#E5DBCC] bg-[#FFFDF9] flex gap-2">
+        <div className="p-4 border-t border-[#A8DADC]/50 bg-white flex gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-3 rounded-xl border border-[#E5DBCC] text-xs font-bold"
+            className="px-5 py-3 rounded-full border border-[#A8DADC] text-xs font-bold text-[#0F4C5C] cursor-pointer"
           >
             Batal
           </button>
@@ -381,7 +396,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             type="button"
             disabled={!canPay || submitting}
             onClick={handleSubmit}
-            className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#D9632B] text-white text-sm font-extrabold hover:bg-[#BA4E1B] disabled:opacity-50"
+            className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-full bg-[#187C81] text-[#F7FFFD] text-sm font-extrabold hover:bg-[#0F4C5C] disabled:opacity-50 cursor-pointer transition-colors"
           >
             <Check className="w-4 h-4" />
             {submitting ? 'Memproses...' : `Konfirmasi Lunas • ${formatIDR(totals.grandTotal)}`}

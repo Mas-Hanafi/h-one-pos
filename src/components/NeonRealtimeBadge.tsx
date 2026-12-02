@@ -20,20 +20,20 @@ const LiveOrdersSubscription: React.FC<LiveOrdersInnerProps> = ({ outletId, seal
   if (status === 'error') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FDECEB] text-[#C23B2B] text-xs font-bold"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FEE2E2] text-[#991B1B] text-xs font-bold"
         title={error?.message}
       >
         <AlertCircle className="w-3.5 h-3.5" />
-        Neon Realtime: Error
+        Realtime Terputus
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E] border border-[#2F7D4E]/25 text-xs font-bold tabular-nums">
-      <Radio className="w-3.5 h-3.5 animate-pulse" />
+    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C] border border-[#2A9D8F]/40 text-xs font-bold tabular-nums">
+      <Radio className="w-3.5 h-3.5 text-[#2A9D8F] animate-pulse" />
       <span>Neon Realtime: Live</span>
-      <span className="px-1.5 py-0.5 rounded-full bg-[#2F7D4E] text-white text-[10px]">
+      <span className="px-2 py-0.5 rounded-full bg-[#187C81] text-[#F7FFFD] text-[10px]">
         {data ? `${data.length} cloud` : '...'}
       </span>
     </span>
@@ -54,7 +54,7 @@ export const NeonRealtimeBadge: React.FC<{ outletId: string }> = ({ outletId }) 
         if (!cancelled) setSealed(q);
       })
       .catch((err) => {
-        if (!cancelled) setSealError(err instanceof Error ? err.message : 'Seal failed');
+        if (!cancelled) setSealError(err instanceof Error ? err.message : 'Realtime offline');
       });
     return () => {
       cancelled = true;
@@ -66,14 +66,14 @@ export const NeonRealtimeBadge: React.FC<{ outletId: string }> = ({ outletId }) 
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-xs font-bold">
         <AlertCircle className="w-3.5 h-3.5" />
-        Realtime Offline
+        Mode Lokal (Realtime Siaga)
       </span>
     );
   }
   if (!sealed) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EDE5D8] text-[#5A4638] text-xs font-bold">
-        <Radio className="w-3.5 h-3.5" />
+      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E0F7F4] text-[#3A6B74] text-xs font-bold">
+        <Radio className="w-3.5 h-3.5 text-[#187C81]" />
         Menghubungkan Realtime...
       </span>
     );

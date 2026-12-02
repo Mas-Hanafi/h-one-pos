@@ -61,14 +61,19 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
   const lineTotal = unitPrice * qty;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center sm:p-4">
-      <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-t-3xl sm:rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E5DBCC] flex items-start justify-between gap-3">
+    <div className="fixed inset-0 z-50 bg-[#0F4C5C]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-[#F7FFFD] border border-[#A8DADC] rounded-t-[28px] sm:rounded-[28px] w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#A8DADC]/50 bg-[#E0F7F4]/60 flex items-start justify-between gap-3">
           <div>
-            <h3 className="font-extrabold text-base text-[#2B1D14]">{item.name}</h3>
-            <p className="text-xs text-[#6F5B4E] mt-0.5">{item.description}</p>
+            <h3 className="font-extrabold text-base text-[#0F4C5C]">{item.name}</h3>
+            <p className="text-xs text-[#3A6B74] mt-0.5">{item.description}</p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-xl hover:bg-[#F3ECE1]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup konfigurasi menu"
+            className="p-1.5 rounded-full hover:bg-[#E0F7F4] text-[#0F4C5C] cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -77,7 +82,7 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
           {/* Variants */}
           {item.variants.length > 0 && (
             <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#6F5B4E] mb-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-[#3A6B74] mb-2">
                 Pilih Varian
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -86,14 +91,14 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
                     key={v.id}
                     type="button"
                     onClick={() => setSelectedVariantId(v.id)}
-                    className={`p-2.5 rounded-xl border-2 text-left transition-all ${
+                    className={`p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
                       selectedVariantId === v.id
-                        ? 'border-[#D9632B] bg-[#FCECE3]'
-                        : 'border-[#E5DBCC] bg-[#FAF6F0] hover:border-[#D9632B]/40'
+                        ? 'border-[#187C81] bg-[#E0F7F4]'
+                        : 'border-[#A8DADC]/50 bg-white hover:border-[#2A9D8F]'
                     }`}
                   >
-                    <div className="text-xs font-bold">{v.name}</div>
-                    <div className="text-[11px] text-[#6F5B4E] tabular-nums">
+                    <div className="text-xs font-extrabold text-[#0F4C5C]">{v.name}</div>
+                    <div className="text-[11px] text-[#3A6B74] tabular-nums">
                       {v.priceDelta > 0 ? `+${formatIDR(v.priceDelta)}` : 'Standar'}
                     </div>
                   </button>
@@ -106,10 +111,10 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
           {item.modifierGroups.map((group) => (
             <div key={group.id}>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#6F5B4E]">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#3A6B74]">
                   {group.name}
                 </span>
-                <span className="text-[10px] text-[#6F5B4E]">
+                <span className="text-[10px] text-[#3A6B74]">
                   {group.multiSelect ? 'Bisa pilih lebih dari 1' : 'Pilih maks 1'}
                 </span>
               </div>
@@ -121,10 +126,10 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
                       key={opt.id}
                       type="button"
                       onClick={() => toggleMod(group.id, opt.id, group.multiSelect)}
-                      className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                      className={`px-3.5 py-2 rounded-full border text-xs font-bold transition-all cursor-pointer ${
                         active
-                          ? 'border-[#D9632B] bg-[#D9632B] text-white'
-                          : 'border-[#E5DBCC] bg-[#FAF6F0] text-[#2B1D14] hover:bg-[#EDE5D8]'
+                          ? 'border-[#187C81] bg-[#187C81] text-[#F7FFFD]'
+                          : 'border-[#A8DADC] bg-white text-[#0F4C5C] hover:bg-[#E0F7F4]'
                       }`}
                     >
                       {opt.name}
@@ -138,33 +143,35 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
 
           {/* Notes */}
           <div>
-            <label className="text-xs font-bold uppercase tracking-wider text-[#6F5B4E] block mb-1.5">
+            <label className="text-xs font-extrabold uppercase tracking-wider text-[#3A6B74] block mb-1.5">
               Catatan Dapur / Bar (Opsional)
             </label>
             <input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Contoh: Es sedikit, tanpa seledri..."
-              className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2.5 text-xs"
+              className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2.5 text-xs text-[#0F4C5C]"
             />
           </div>
         </div>
 
         {/* Bottom CTA */}
-        <div className="p-4 border-t border-[#E5DBCC] bg-[#FAF6F0] flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-[#FFFDF9] border border-[#E5DBCC] rounded-xl p-1">
+        <div className="p-4 border-t border-[#A8DADC]/50 bg-[#E0F7F4]/50 flex items-center gap-3">
+          <div className="flex items-center gap-2 bg-white border border-[#A8DADC] rounded-full p-1">
             <button
               type="button"
               onClick={() => setQty((q) => Math.max(1, q - 1))}
-              className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#F3ECE1]"
+              aria-label="Kurangi jumlah"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[#E0F7F4] text-[#0F4C5C] cursor-pointer"
             >
               <Minus className="w-4 h-4" />
             </button>
-            <span className="w-7 text-center font-extrabold text-sm tabular-nums">{qty}</span>
+            <span className="w-7 text-center font-extrabold text-sm tabular-nums text-[#0F4C5C]">{qty}</span>
             <button
               type="button"
               onClick={() => setQty((q) => q + 1)}
-              className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#F3ECE1]"
+              aria-label="Tambah jumlah"
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[#E0F7F4] text-[#0F4C5C] cursor-pointer"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -181,7 +188,7 @@ export const ItemConfigModal: React.FC<ItemConfigModalProps> = ({ item, onClose,
                 notes: notes.trim(),
               })
             }
-            className="flex-1 py-3 rounded-xl bg-[#D9632B] text-white text-sm font-extrabold hover:bg-[#BA4E1B] shadow-sm tabular-nums"
+            className="flex-1 py-3 rounded-full bg-[#187C81] text-[#F7FFFD] text-sm font-extrabold hover:bg-[#0F4C5C] shadow-sm tabular-nums cursor-pointer transition-colors"
           >
             Tambah • {formatIDR(lineTotal)}
           </button>

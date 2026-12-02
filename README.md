@@ -1,28 +1,28 @@
-# H One POS — Multi-Tenant Offline-First Cloud POS (Cafe & Resto)
+# H One POS — Cloud POS HORECA Indonesia (Hotel, Restoran & Kafe)
 
-> **Live Demo:** [https://h-one-pos.vercel.app](https://h-one-pos.vercel.app)
+> **Live Production:** [https://h-one-pos.vercel.app](https://h-one-pos.vercel.app)
 
-**H One POS** adalah aplikasi SaaS Point of Sale (POS) modern untuk Cafe & Resto yang dirancang **Web-First Hybrid (PWA)** agar berjalan mulus di **Desktop, Tablet, dan Mobile** dari satu codebase, tetap operasional saat internet mati (*Offline-First + Auto-Sync*), dan ditenagai penuh oleh **Neon Cloud Backend**.
+**H One POS** adalah aplikasi SaaS Point of Sale (POS) berbasis **Offline-First PWA** untuk operasional Hotel, Restoran, dan Kafe (HORECA) di Indonesia. Dirancang dengan tema **Material You (Ocean Teal & Mint Mist)** agar nyaman dipakai di Desktop, Tablet, dan Mobile, tetap beroperasi penuh saat internet terputus, dan tersinkronisasi aman ke **Neon Cloud Backend**.
 
-## Fitur Utama
+## Fitur & Kepatuhan HORECA Indonesia 2026
 
-- **Multi-Tenant & Multi-Outlet**: Kelola banyak cabang dalam satu akun dengan toggle mode operasional per cabang (**Mode Resto / Open Bill** & **Mode Cafe / Quick-Service**).
-- **Kasir & Pelayan POS**: Varian menu (*Iced/Hot/Large*), modifier (*Less Sugar, Extra Shot, Level Pedas*), catatan dapur, Open Bill per meja, promo voucher, pajak PB1 & Service Charge opsional.
-- **Kitchen & Bar Display System (KDS)**: Pemisahan tiket otomatis ke layar **Dapur** (makanan) dan **Bar** (minuman) dengan status `Antre → Diproses → Siap Saji → Selesai`, notifikasi audio, dan status live **Neon Realtime**.
-- **Offline-First & Auto-Sync**: Penyimpanan lokal **Dexie.js (IndexedDB)** + **Idempotent Outbox Queue** (`idempotencyKey` + nomor invoice offline-safe). Tersedia tombol **Simulasi Offline** di header untuk menguji transaksi offline → auto-sync langsung di browser.
-- **Pembayaran & Struk**: Tunai (kalkulator kembalian cepat), QRIS Statis (upload gambar ke **Neon Object Storage**), EDC/Kartu, Transfer, **Struk Digital WhatsApp**, serta **Cetak Thermal 58mm/80mm** (CSS print + RawBT Bluetooth).
-- **Inventori Resep & HPP Otomatis**: Auto-potong bahan baku (*kopi, susu, beras, dll.*) berbasis ledger setiap order masuk, kalkulasi HPP & margin kotor, Restock, Stok Opname, dan alert stok menipis.
-- **Member Poin, Shift Kasir & Dashboard Owner**: Pendaftaran member via nomor HP + tukar poin diskon, rekonsiliasi shift kasir, grafik omzet/HPP, konsolidasi lintas cabang, serta **AI Business Advisor** via **Neon AI Gateway**.
+- **Kepatuhan PBJT (UU HKPD No. 1/2022) & Service Charge**: Urutan hitung transparan `Net Sales → Service Charge → DPP → PBJT (maks 10%)`, identitas **NPWPD** pada struk thermal (58/80mm) & WhatsApp, serta pemisahan buku besar Penjualan Bersih, Liabilitas Service Charge, dan Liabilitas PBJT lengkap dengan **Ekspor CSV SPTPD**.
+- **Autentikasi PIN & RBAC Multi-Pengguna**: Login ber-PIN terenkripsi (`scrypt`) di Lakebase Postgres dengan sesi **HMAC-SHA256** untuk peran **Owner**, **Manager Outlet**, **Kasir & Pelayan**, serta **Dapur & Bar (KDS)**, ditambah manajemen akun staf dan sinkronisasi workspace lintas perangkat.
+- **Kasir, Open Bill, Split Bill & VOID Ber-Audit**: Varian & modifier menu, Open Bill per meja dengan pengurutan numerik natural, **Split Bill** (bagi item tagihan meja), serta pembatalan **VOID** wajib otorisasi PIN Owner/Manager dengan pembalikan stok resep otomatis dan **Audit Trail**.
+- **Kitchen & Bar Display System (KDS)**: Routing tiket otomatis ke layar Dapur dan Bar dengan notifikasi audio serta feed **Neon Realtime**.
+- **Inventori Resep (BOM) & HPP Otomatis**: Pemotongan stok bahan baku idempotent per order, kalkulasi HPP dan laba kotor berbasis Penjualan Bersih, Restock, Stok Opname, dan peringatan stok menipis.
+- **Shift Kasir & Laporan X/Z Report**: Pembukaan/penutupan shift, rekonsiliasi laci kas fisik vs sistem, serta cetak **X-Report** dan **Z-Report**.
+- **Offline-First & Keamanan Produksi**: Penyimpanan lokal Dexie.js + Outbox Idempotency, validasi upload QRIS ketat (PNG/JPG/WEBP maks 2 MB) ke Neon Object Storage, sanitasi HTML struk & CSV Formula Injection, serta HTTP Security Headers (`CSP`, `HSTS`, `X-Frame-Options`).
 
-## Arsitektur & Tech Stack
+## Tech Stack
 
 - **Frontend (PWA):** React 19, TypeScript, Vite, Tailwind CSS v4, Dexie.js (IndexedDB), Zustand, Recharts, Vite PWA.
 - **Backend & Cloud Primitives (Neon):**
-  - **Lakebase Postgres** (`node-postgres` pooled di runtime + direct untuk migrasi)
+  - **Lakebase Postgres** (orders, stock ledger, shifts, multi-user accounts, workspace sync, audit logs)
   - **Neon Functions** (Hono REST API di `neon/api.ts`)
-  - **Neon Object Storage** (S3-compatible bucket `uploads` + presigned URLs)
+  - **Neon Object Storage** (bucket privat `uploads` + presigned URLs)
   - **Neon Realtime** (sealed live SQL queries via WebSocket)
-  - **Neon AI Gateway** (`/v1/models` & `/v1/chat/completions`)
+  - **Neon AI Gateway** (analisa operasional HORECA)
 - **Hosting:** Vercel (Production SPA + PWA).
 
 ## Menjalankan Secara Lokal
@@ -32,7 +32,7 @@ npm install
 npm run dev
 ```
 
-Untuk menghubungkan ke proyek Neon sendiri:
-1. Jalankan `neon init` dan `neon deploy --env .env.local` (akan menarik env ke `.env.local`).
+Untuk menyiapkan backend Neon:
+1. Jalankan `neon deploy --env .env.local`.
 2. Jalankan migrasi tabel Lakebase Postgres: `node scripts/migrate-neon.mjs`.
-3. Verifikasi seluruh 5 layanan Neon: `node scripts/verify-neon-services.mjs`.
+3. Verifikasi kontrol keamanan & 5 layanan Neon: `node scripts/verify-neon-services.mjs`.

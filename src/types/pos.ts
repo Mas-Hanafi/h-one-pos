@@ -4,9 +4,18 @@ export type OrderStatus = 'open' | 'paid' | 'void';
 export type KdsStatus = 'queued' | 'preparing' | 'ready' | 'served';
 export type PaymentMethod = 'cash' | 'qris' | 'card' | 'transfer';
 export type IngredientUnit = 'gr' | 'ml' | 'pcs';
-export type StockMovementType = 'sale_deduction' | 'restock' | 'opname' | 'waste';
+export type StockMovementType = 'sale_deduction' | 'restock' | 'opname' | 'waste' | 'void_reversal';
 export type OutboxStatus = 'pending' | 'syncing' | 'synced' | 'failed';
-export type UserRole = 'owner' | 'manager' | 'cashier' | 'waiter' | 'kitchen';
+export type UserRole = 'owner' | 'manager' | 'cashier' | 'kitchen';
+
+export interface PosAuthUser {
+  id: string;
+  tenantId: string;
+  outletId: string | null;
+  role: UserRole;
+  displayName: string;
+  email: string;
+}
 
 export interface Tenant {
   id: string;
@@ -19,21 +28,22 @@ export interface Tenant {
 export interface Outlet {
   id: string;
   tenantId: string;
-  code: string; // e.g., 'KMG', 'SCB'
+  code: string;
   name: string;
+  npwpd: string; // Nomor Pokok Wajib Pajak Daerah (UU HKPD PBJT)
   address: string;
   phone: string;
   operationMode: OperationMode;
   taxEnabled: boolean;
-  taxRate: number; // % e.g., 10
+  taxRate: number; // PBJT % (maks 10% UU HKPD No. 1/2022)
   serviceChargeEnabled: boolean;
   serviceChargeRate: number; // % e.g., 5
-  qrisImageUrl: string; // data URL or static URL
+  qrisImageUrl: string;
   qrisLabel: string;
   receiptPaperWidth: 58 | 80;
   receiptFooter: string;
-  pointEarnUnit: number; // Rp per 1 point, e.g., 10000
-  pointRedeemValue: number; // Rp discount per 1 point, e.g., 1000
+  pointEarnUnit: number;
+  pointRedeemValue: number;
   createdAt: string;
 }
 
@@ -41,8 +51,8 @@ export interface DiningTable {
   id: string;
   tenantId: string;
   outletId: string;
-  name: string; // e.g., 'Meja 7'
-  zone: string; // 'Indoor', 'Outdoor', 'VIP'
+  name: string;
+  zone: string;
   capacity: number;
   status: 'available' | 'occupied';
   activeOrderId?: string | null;
@@ -59,19 +69,19 @@ export interface Category {
 
 export interface MenuVariant {
   id: string;
-  name: string; // e.g., 'Iced', 'Hot', 'Regular', 'Large'
+  name: string;
   priceDelta: number;
 }
 
 export interface MenuModifierOption {
   id: string;
-  name: string; // e.g., 'Less Sugar', 'Extra Shot', 'Pedas Sedang'
+  name: string;
   priceDelta: number;
 }
 
 export interface MenuModifierGroup {
   id: string;
-  name: string; // e.g., 'Level Gula', 'Topping', 'Level Pedas'
+  name: string;
   required: boolean;
   multiSelect: boolean;
   options: MenuModifierOption[];
@@ -96,11 +106,11 @@ export interface Ingredient {
   id: string;
   tenantId: string;
   outletId: string;
-  name: string; // e.g., 'Kopi Arabika', 'Susu UHT', 'Beras'
+  name: string;
   unit: IngredientUnit;
   currentStock: number;
   minStockAlert: number;
-  costPerUnit: number; // Rp per unit (e.g., Rp 250 per gr)
+  costPerUnit: number;
   updatedAt: string;
 }
 
@@ -120,7 +130,7 @@ export interface StockMovement {
   ingredientId: string;
   ingredientName: string;
   type: StockMovementType;
-  qtyDelta: number; // negative for sale_deduction/waste, positive for restock
+  qtyDelta: number;
   unitCost: number;
   referenceId?: string;
   note: string;
@@ -146,7 +156,7 @@ export interface PointTransaction {
   outletId: string;
   memberId: string;
   orderId?: string;
-  pointsDelta: number; // positive earn, negative redeem
+  pointsDelta: number;
   note: string;
   createdAt: string;
 }
@@ -210,7 +220,8 @@ export interface Order {
   pointsDiscountAmount: number;
   pointsEarned: number;
   serviceChargeAmount: number;
-  taxAmount: number;
+  dppAmount: number; // Dasar Pengenaan Pajak = (Subtotal - Diskon - Poin) + Service Charge
+  taxAmount: number; // PBJT (maks 10% UU HKPD No. 1/2022)
   grandTotal: number;
   totalCogs: number;
   paymentMethod?: PaymentMethod;
@@ -218,16 +229,33 @@ export interface Order {
   changeAmount?: number;
   createdByRole: UserRole;
   createdOffline: boolean;
+  voidReason?: string;
+  voidedBy?: string;
+  voidedAt?: string | null;
   syncedAt?: string | null;
   createdAt: string;
   paidAt?: string | null;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  tenantId: string;
+  outletId: string;
+  actorRole: UserRole;
+  actorName: string;
+  action: 'void_order' | 'split_bill' | 'shift_close' | 'settings_update';
+  entityType: 'order' | 'shift' | 'outlet';
+  entityId: string;
+  reason: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface OutboxRecord {
   id: string;
   tenantId: string;
   outletId: string;
-  entityType: 'order' | 'stock_movement' | 'shift' | 'member' | 'kds_update';
+  entityType: 'order' | 'stock_movement' | 'shift' | 'member' | 'kds_update' | 'audit_log';
   entityId: string;
   action: 'upsert' | 'status_change';
   payload: Record<string, unknown>;

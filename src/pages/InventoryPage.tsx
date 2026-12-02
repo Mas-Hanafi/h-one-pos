@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Package,
@@ -14,7 +14,16 @@ import { db } from '../db/dexie';
 import { useAppStore, useIsEffectivelyOnline } from '../store/useAppStore';
 import { formatDateTime, formatIDR, formatNumber, generateId } from '../lib/format';
 import { recordManualStockAdjustment } from '../services/posService';
-import type { Ingredient, IngredientUnit } from '../types/pos';
+import { scheduleCloudWorkspaceSync } from '../services/syncEngine';
+import type { Ingredient, IngredientUnit, StockMovementType } from '../types/pos';
+
+const MOVEMENT_TYPE_LABELS: Record<StockMovementType, { label: string; style: string }> = {
+  restock: { label: 'Restock', style: 'bg-[#E0F7F4] text-[#0F4C5C]' },
+  sale_deduction: { label: 'Potong Resep', style: 'bg-[#A8DADC]/45 text-[#0F4C5C]' },
+  opname: { label: 'Stok Opname', style: 'bg-[#FEF3C7] text-[#92400E]' },
+  waste: { label: 'Waste / Susut', style: 'bg-[#FEE2E2] text-[#991B1B]' },
+  void_reversal: { label: 'Reversal VOID', style: 'bg-[#2A9D8F]/20 text-[#0F4C5C]' },
+};
 
 export const InventoryPage: React.FC = () => {
   const activeOutletId = useAppStore((s) => s.activeOutletId);
@@ -49,7 +58,11 @@ export const InventoryPage: React.FC = () => {
       [activeOutletId]
     ) ?? [];
 
-  // Modals / Forms
+  const ingredientUnitMap = useMemo(
+    () => new Map(ingredients.map((i) => [i.id, i.unit])),
+    [ingredients]
+  );
+
   const [adjustingIng, setAdjustingIng] = useState<{ ing: Ingredient; mode: 'restock' | 'opname' } | null>(null);
   const [adjustQty, setAdjustQty] = useState('');
   const [adjustNote, setAdjustNote] = useState('');
@@ -106,6 +119,7 @@ export const InventoryPage: React.FC = () => {
       costPerUnit: Number(newIngCost) || 0,
       updatedAt: new Date().toISOString(),
     });
+    scheduleCloudWorkspaceSync();
     setNewIngName('');
     setShowAddIng(false);
   };
@@ -124,6 +138,7 @@ export const InventoryPage: React.FC = () => {
       ingredientId: iId,
       qtyPerServing: Math.max(0.1, Number(recipeQty) || 1),
     });
+    scheduleCloudWorkspaceSync();
     setRecipeQty('15');
   };
 
@@ -132,15 +147,16 @@ export const InventoryPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold text-[#2B1D14]">Inventori Bahan & Resep (HPP)</h2>
-          <p className="text-xs text-[#6F5B4E]">
-            Setiap order otomatis memotong stok bahan baku berbasis resep secara idempotent + menghitung HPP & margin kotor.
+          <h2 className="text-xl font-extrabold text-[#0F4C5C]">Inventori Bahan & Resep (HPP)</h2>
+          <p className="text-xs text-[#3A6B74]">
+            Setiap order otomatis memotong stok bahan baku berbasis resep secara idempotent + mengembalikan stok saat VOID.
           </p>
         </div>
 
         <button
+          type="button"
           onClick={() => setShowAddIng((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2B1D14] text-white text-xs font-bold hover:bg-[#3E2B1E] self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#0F4C5C] text-[#F7FFFD] text-xs font-bold hover:bg-[#187C81] self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           Tambah Bahan Baku
@@ -149,8 +165,8 @@ export const InventoryPage: React.FC = () => {
 
       {/* Low Stock Banner */}
       {lowStockItems.length > 0 && (
-        <div className="p-3.5 rounded-2xl bg-[#FDECEB] border border-[#C23B2B]/30 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 text-xs text-[#C23B2B]">
+        <div className="p-4 rounded-3xl bg-[#FEE2E2] border border-[#DC2626]/30 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 text-xs text-[#991B1B]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
               <strong>{lowStockItems.length} bahan baku menipis:</strong>{' '}
@@ -164,19 +180,19 @@ export const InventoryPage: React.FC = () => {
       {showAddIng && (
         <form
           onSubmit={handleAddIngredient}
-          className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3"
+          className="p-4 rounded-3xl bg-white border border-[#A8DADC] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3"
         >
           <input
             required
             value={newIngName}
             onChange={(e) => setNewIngName(e.target.value)}
             placeholder="Nama bahan (mis. Sirup Vanilla)"
-            className="lg:col-span-2 rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+            className="lg:col-span-2 rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3.5 py-2 text-xs font-semibold text-[#0F4C5C]"
           />
           <select
             value={newIngUnit}
             onChange={(e) => setNewIngUnit(e.target.value as IngredientUnit)}
-            className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+            className="rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs font-semibold text-[#0F4C5C]"
           >
             <option value="gr">Gram (gr)</option>
             <option value="ml">Mililiter (ml)</option>
@@ -187,18 +203,18 @@ export const InventoryPage: React.FC = () => {
             value={newIngStock}
             onChange={(e) => setNewIngStock(e.target.value)}
             placeholder="Stok awal"
-            className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs tabular-nums"
+            className="rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs tabular-nums text-[#0F4C5C]"
           />
           <input
             type="number"
             value={newIngCost}
             onChange={(e) => setNewIngCost(e.target.value)}
             placeholder="Harga/unit (Rp)"
-            className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs tabular-nums"
+            className="rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs tabular-nums text-[#0F4C5C]"
           />
           <button
             type="submit"
-            className="rounded-xl bg-[#D9632B] text-white text-xs font-bold px-4 py-2 hover:bg-[#BA4E1B]"
+            className="rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-bold px-4 py-2 hover:bg-[#0F4C5C] cursor-pointer"
           >
             Simpan Bahan
           </button>
@@ -216,11 +232,12 @@ export const InventoryPage: React.FC = () => {
           return (
             <button
               key={t.id}
+              type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
                 tab === t.id
-                  ? 'bg-[#D9632B] text-white'
-                  : 'bg-[#FFFDF9] border border-[#E5DBCC] text-[#5A4638] hover:bg-[#EDE5D8]'
+                  ? 'bg-[#187C81] text-[#F7FFFD]'
+                  : 'bg-white border border-[#A8DADC] text-[#0F4C5C] hover:bg-[#E0F7F4]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -239,20 +256,20 @@ export const InventoryPage: React.FC = () => {
             return (
               <div
                 key={ing.id}
-                className={`p-4 rounded-2xl bg-[#FFFDF9] border-2 space-y-3 ${
-                  isLow ? 'border-[#C23B2B]/60' : 'border-[#E5DBCC]'
+                className={`p-5 rounded-3xl bg-white border-2 space-y-3 shadow-xs ${
+                  isLow ? 'border-[#DC2626]/50' : 'border-[#A8DADC]/60'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="font-extrabold text-sm text-[#2B1D14]">{ing.name}</div>
-                    <div className="text-[11px] text-[#6F5B4E] tabular-nums">
+                    <div className="font-extrabold text-sm text-[#0F4C5C]">{ing.name}</div>
+                    <div className="text-[11px] text-[#3A6B74] tabular-nums">
                       Modal: {formatIDR(ing.costPerUnit)} / {ing.unit}
                     </div>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      isLow ? 'bg-[#FDECEB] text-[#C23B2B]' : 'bg-[#E8F5ED] text-[#2F7D4E]'
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      isLow ? 'bg-[#FEE2E2] text-[#991B1B]' : 'bg-[#E0F7F4] text-[#0F4C5C]'
                     }`}
                   >
                     {isLow ? 'Stok Menipis' : 'Aman'}
@@ -260,18 +277,18 @@ export const InventoryPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <div className="flex items-baseline justify-between mb-1">
-                    <span className="text-xl font-extrabold tabular-nums">
+                  <div className="flex items-baseline justify-between mb-1.5">
+                    <span className="text-xl font-extrabold tabular-nums text-[#0F4C5C]">
                       {formatNumber(ing.currentStock)}{' '}
-                      <span className="text-xs font-semibold text-[#6F5B4E]">{ing.unit}</span>
+                      <span className="text-xs font-semibold text-[#3A6B74]">{ing.unit}</span>
                     </span>
-                    <span className="text-[11px] text-[#6F5B4E] tabular-nums">
-                      Batas alert: {formatNumber(ing.minStockAlert)} {ing.unit}
+                    <span className="text-[11px] text-[#3A6B74] tabular-nums">
+                      Alert: {formatNumber(ing.minStockAlert)} {ing.unit}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[#EDE5D8] overflow-hidden">
+                  <div className="h-2.5 rounded-full bg-[#E0F7F4] overflow-hidden">
                     <div
-                      className={`h-full rounded-full ${isLow ? 'bg-[#C23B2B]' : 'bg-[#2F7D4E]'}`}
+                      className={`h-full rounded-full ${isLow ? 'bg-[#DC2626]' : 'bg-[#2A9D8F]'}`}
                       style={{ width: `${ratio}%` }}
                     />
                   </div>
@@ -279,23 +296,25 @@ export const InventoryPage: React.FC = () => {
 
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
+                    type="button"
                     onClick={() => {
                       setAdjustingIng({ ing, mode: 'restock' });
                       setAdjustQty('1000');
                     }}
-                    className="inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#E8F5ED] text-[#2F7D4E] text-xs font-bold hover:bg-[#D7EEDF]"
+                    className="inline-flex items-center justify-center gap-1 py-2 rounded-full bg-[#E0F7F4] text-[#0F4C5C] text-xs font-bold hover:bg-[#A8DADC]/60 cursor-pointer"
                   >
-                    <ArrowUpCircle className="w-3.5 h-3.5" />
+                    <ArrowUpCircle className="w-3.5 h-3.5 text-[#187C81]" />
                     Restock
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setAdjustingIng({ ing, mode: 'opname' });
                       setAdjustQty(String(ing.currentStock));
                     }}
-                    className="inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#FAF6F0] border border-[#E5DBCC] text-[#2B1D14] text-xs font-bold hover:bg-[#EDE5D8]"
+                    className="inline-flex items-center justify-center gap-1 py-2 rounded-full bg-white border border-[#A8DADC] text-[#0F4C5C] text-xs font-bold hover:bg-[#E0F7F4] cursor-pointer"
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#187C81]" />
                     Opname
                   </button>
                 </div>
@@ -310,13 +329,13 @@ export const InventoryPage: React.FC = () => {
         <div className="space-y-4">
           <form
             onSubmit={handleAddRecipeRow}
-            className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] flex flex-wrap gap-2 items-center"
+            className="p-4 rounded-3xl bg-white border border-[#A8DADC] flex flex-wrap gap-2 items-center"
           >
-            <span className="text-xs font-bold text-[#6F5B4E] mr-1">Tambah Komposisi Resep:</span>
+            <span className="text-xs font-bold text-[#3A6B74] mr-1">Tambah Komposisi Resep:</span>
             <select
               value={recipeMenuId || menuItems[0]?.id || ''}
               onChange={(e) => setRecipeMenuId(e.target.value)}
-              className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+              className="rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs font-semibold text-[#0F4C5C]"
             >
               {menuItems.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -327,7 +346,7 @@ export const InventoryPage: React.FC = () => {
             <select
               value={recipeIngId || ingredients[0]?.id || ''}
               onChange={(e) => setRecipeIngId(e.target.value)}
-              className="rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-semibold"
+              className="rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs font-semibold text-[#0F4C5C]"
             >
               {ingredients.map((i) => (
                 <option key={i.id} value={i.id}>
@@ -341,11 +360,11 @@ export const InventoryPage: React.FC = () => {
               value={recipeQty}
               onChange={(e) => setRecipeQty(e.target.value)}
               placeholder="Takaran"
-              className="w-24 rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs font-bold tabular-nums"
+              className="w-24 rounded-2xl border border-[#A8DADC] bg-[#F7FFFD] px-3 py-2 text-xs font-bold tabular-nums text-[#0F4C5C]"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#D9632B] text-white text-xs font-bold hover:bg-[#BA4E1B]"
+              className="px-4 py-2 rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-bold hover:bg-[#0F4C5C] cursor-pointer"
             >
               + Tambah ke Resep
             </button>
@@ -364,23 +383,23 @@ export const InventoryPage: React.FC = () => {
               return (
                 <div
                   key={menu.id}
-                  className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] space-y-3"
+                  className="p-5 rounded-3xl bg-white border border-[#A8DADC]/70 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-sm">{menu.name}</div>
-                      <div className="text-xs text-[#6F5B4E] tabular-nums">
-                        Harga Jual: <strong>{formatIDR(menu.price)}</strong> • HPP:{' '}
-                        <strong className="text-[#BA4E1B]">{formatIDR(hpp)}</strong>
+                      <div className="font-extrabold text-sm text-[#0F4C5C]">{menu.name}</div>
+                      <div className="text-xs text-[#3A6B74] tabular-nums">
+                        Harga Jual: <strong className="text-[#0F4C5C]">{formatIDR(menu.price)}</strong> • HPP:{' '}
+                        <strong className="text-[#187C81]">{formatIDR(hpp)}</strong>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-[#E8F5ED] text-[#2F7D4E] text-xs font-extrabold tabular-nums">
+                    <span className="px-3 py-1 rounded-full bg-[#E0F7F4] text-[#0F4C5C] text-xs font-extrabold tabular-nums">
                       Margin {marginPct}%
                     </span>
                   </div>
 
                   {rows.length === 0 ? (
-                    <div className="text-[11px] text-[#6F5B4E] italic">Belum ada komposisi bahan baku.</div>
+                    <div className="text-[11px] text-[#3A6B74] italic">Belum ada komposisi bahan baku.</div>
                   ) : (
                     <div className="space-y-1.5">
                       {rows.map((r) => {
@@ -389,20 +408,25 @@ export const InventoryPage: React.FC = () => {
                         return (
                           <div
                             key={r.id}
-                            className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#FAF6F0] text-xs"
+                            className="flex items-center justify-between px-3.5 py-2 rounded-2xl bg-[#F7FFFD] border border-[#E0F7F4] text-xs"
                           >
-                            <span>
+                            <span className="text-[#0F4C5C]">
                               <strong>{ing.name}</strong> — {formatNumber(r.qtyPerServing)} {ing.unit}
                             </span>
                             <div className="flex items-center gap-2">
-                              <span className="text-[#6F5B4E] tabular-nums">
+                              <span className="text-[#3A6B74] tabular-nums">
                                 {formatIDR(r.qtyPerServing * ing.costPerUnit)}
                               </span>
                               <button
-                                onClick={() => db.recipes.delete(r.id)}
-                                className="text-[#C23B2B] hover:bg-[#FDECEB] p-1 rounded"
+                                type="button"
+                                aria-label={`Hapus bahan ${ing.name} dari resep`}
+                                onClick={async () => {
+                                  await db.recipes.delete(r.id);
+                                  scheduleCloudWorkspaceSync();
+                                }}
+                                className="text-[#B91C1C] hover:bg-[#FEE2E2] p-1 rounded-full cursor-pointer"
                               >
-                                <Trash2 className="w-3 h-3" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </div>
@@ -419,48 +443,47 @@ export const InventoryPage: React.FC = () => {
 
       {/* TAB 3: LEDGER MOVEMENTS */}
       {tab === 'ledger' && (
-        <div className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 overflow-x-auto">
+        <div className="bg-white border border-[#A8DADC]/70 rounded-3xl p-5 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-[#E5DBCC] text-[#6F5B4E]">
-                <th className="py-2 pr-3">Waktu</th>
-                <th className="py-2 px-3">Bahan</th>
-                <th className="py-2 px-3">Tipe</th>
-                <th className="py-2 px-3 text-right">Delta</th>
-                <th className="py-2 pl-3">Keterangan</th>
+              <tr className="border-b border-[#A8DADC]/60 text-[#3A6B74]">
+                <th className="py-2.5 pr-3">Waktu</th>
+                <th className="py-2.5 px-3">Bahan</th>
+                <th className="py-2.5 px-3">Jenis Mutasi</th>
+                <th className="py-2.5 px-3 text-right">Perubahan</th>
+                <th className="py-2.5 pl-3">Keterangan</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EDE5D8]">
-              {movements.slice(0, 40).map((m) => (
-                <tr key={m.id}>
-                  <td className="py-2.5 pr-3 font-mono text-[11px] whitespace-nowrap">
-                    {formatDateTime(m.createdAt)}
-                  </td>
-                  <td className="py-2.5 px-3 font-bold">{m.ingredientName}</td>
-                  <td className="py-2.5 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        m.type === 'restock'
-                          ? 'bg-[#E8F5ED] text-[#2F7D4E]'
-                          : m.type === 'sale_deduction'
-                          ? 'bg-[#FCECE3] text-[#BA4E1B]'
-                          : 'bg-[#EDE5D8] text-[#2B1D14]'
+            <tbody className="divide-y divide-[#E0F7F4]">
+              {movements.slice(0, 50).map((m) => {
+                const meta = MOVEMENT_TYPE_LABELS[m.type] ?? {
+                  label: m.type,
+                  style: 'bg-[#E0F7F4] text-[#0F4C5C]',
+                };
+                const unit = ingredientUnitMap.get(m.ingredientId) ?? '';
+                return (
+                  <tr key={m.id}>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] whitespace-nowrap text-[#3A6B74]">
+                      {formatDateTime(m.createdAt)}
+                    </td>
+                    <td className="py-2.5 px-3 font-bold text-[#0F4C5C]">{m.ingredientName}</td>
+                    <td className="py-2.5 px-3">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${meta.style}`}>
+                        {meta.label}
+                      </span>
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-extrabold tabular-nums whitespace-nowrap ${
+                        m.qtyDelta >= 0 ? 'text-[#2A9D8F]' : 'text-[#B91C1C]'
                       }`}
                     >
-                      {m.type.replace('_', ' ')}
-                    </span>
-                  </td>
-                  <td
-                    className={`py-2.5 px-3 text-right font-extrabold tabular-nums ${
-                      m.qtyDelta >= 0 ? 'text-[#2F7D4E]' : 'text-[#C23B2B]'
-                    }`}
-                  >
-                    {m.qtyDelta >= 0 ? '+' : ''}
-                    {formatNumber(m.qtyDelta)}
-                  </td>
-                  <td className="py-2.5 pl-3 text-[#6F5B4E]">{m.note}</td>
-                </tr>
-              ))}
+                      {m.qtyDelta >= 0 ? '+' : ''}
+                      {formatNumber(m.qtyDelta)} {unit}
+                    </td>
+                    <td className="py-2.5 pl-3 text-[#3A6B74]">{m.note}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -468,23 +491,23 @@ export const InventoryPage: React.FC = () => {
 
       {/* Restock / Opname Modal */}
       {adjustingIng && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#0F4C5C]/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <form
             onSubmit={handleAdjustSubmit}
-            className="bg-[#FFFDF9] border border-[#E5DBCC] rounded-2xl p-5 w-full max-w-md space-y-4 shadow-xl"
+            className="bg-[#F7FFFD] border border-[#A8DADC] rounded-[28px] p-5 w-full max-w-md space-y-4 shadow-2xl"
           >
-            <h3 className="font-extrabold text-base">
+            <h3 className="font-extrabold text-base text-[#0F4C5C]">
               {adjustingIng.mode === 'restock' ? 'Restock Bahan Baku' : 'Stok Opname Fisik'} —{' '}
               {adjustingIng.ing.name}
             </h3>
-            <div className="text-xs text-[#6F5B4E]">
+            <div className="text-xs text-[#3A6B74]">
               Stok tercatat saat ini:{' '}
-              <strong>
+              <strong className="text-[#0F4C5C]">
                 {formatNumber(adjustingIng.ing.currentStock)} {adjustingIng.ing.unit}
               </strong>
             </div>
             <div>
-              <label className="text-xs font-bold text-[#6F5B4E] block mb-1">
+              <label className="text-xs font-bold text-[#0F4C5C] block mb-1">
                 {adjustingIng.mode === 'restock'
                   ? `Jumlah Tambahan (${adjustingIng.ing.unit})`
                   : `Jumlah Stok Fisik Sebenarnya (${adjustingIng.ing.unit})`}
@@ -495,29 +518,29 @@ export const InventoryPage: React.FC = () => {
                 step="any"
                 value={adjustQty}
                 onChange={(e) => setAdjustQty(e.target.value)}
-                className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-sm font-bold tabular-nums"
+                className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-sm font-bold tabular-nums text-[#0F4C5C]"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-[#6F5B4E] block mb-1">Catatan</label>
+              <label className="text-xs font-bold text-[#0F4C5C] block mb-1">Catatan</label>
               <input
                 value={adjustNote}
                 onChange={(e) => setAdjustNote(e.target.value)}
                 placeholder="Mis. Pengiriman supplier pagi / hitung ulang akhir hari"
-                className="w-full rounded-xl border border-[#E5DBCC] bg-[#FAF6F0] px-3 py-2 text-xs"
+                className="w-full rounded-2xl border border-[#A8DADC] bg-white px-3.5 py-2 text-xs text-[#0F4C5C]"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setAdjustingIng(null)}
-                className="px-4 py-2 rounded-xl border border-[#E5DBCC] text-xs font-bold"
+                className="px-4 py-2 rounded-full border border-[#A8DADC] bg-white text-[#0F4C5C] text-xs font-bold cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#D9632B] text-white text-xs font-bold hover:bg-[#BA4E1B]"
+                className="px-5 py-2 rounded-full bg-[#187C81] text-[#F7FFFD] text-xs font-bold hover:bg-[#0F4C5C] cursor-pointer"
               >
                 Simpan Mutasi
               </button>

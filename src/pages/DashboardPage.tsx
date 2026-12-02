@@ -19,29 +19,37 @@ import {
   Cloud,
   WifiOff,
   Sparkles,
-  ExternalLink,
+  Download,
+  Landmark,
+  ShieldCheck,
+  Ban,
 } from 'lucide-react';
 import { db } from '../db/dexie';
-import { useAppStore } from '../store/useAppStore';
-import { formatDateTime, formatIDR, formatTime } from '../lib/format';
+import { useAppStore, useIsEffectivelyOnline } from '../store/useAppStore';
+import { downloadCsvFile, formatDateTime, formatIDR, formatTime } from '../lib/format';
 import {
   fetchNeonAiInsights,
   isNeonApiConfigured,
   type NeonAiInsightsResponse,
 } from '../lib/neonClient';
+import { getOrderNetSales, getOrderTotalItemQty } from '../services/posService';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { VoidOrderModal } from '../components/VoidOrderModal';
 import type { Order } from '../types/pos';
 
 export const DashboardPage: React.FC = () => {
   const activeOutletId = useAppStore((s) => s.activeOutletId);
+  const isOnline = useIsEffectivelyOnline();
   const [scope, setScope] = useState<'outlet' | 'all'>('outlet');
   const [previewOrder, setPreviewOrder] = useState<Order | null>(null);
+  const [voidTarget, setVoidTarget] = useState<Order | null>(null);
   const [aiResult, setAiResult] = useState<NeonAiInsightsResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   const outlets = useLiveQuery(() => db.outlets.toArray(), []) ?? [];
   const allOrders = useLiveQuery(() => db.orders.orderBy('createdAt').reverse().toArray(), []) ?? [];
   const allIngredients = useLiveQuery(() => db.ingredients.toArray(), []) ?? [];
+  const auditLogs = useLiveQuery(() => db.auditLogs.orderBy('createdAt').reverse().limit(20).toArray(), []) ?? [];
 
   const scopedOrders = useMemo(
     () => (scope === 'all' ? allOrders : allOrders.filter((o) => o.outletId === activeOutletId)),
@@ -50,6 +58,7 @@ export const DashboardPage: React.FC = () => {
 
   const paidOrders = useMemo(() => scopedOrders.filter((o) => o.status === 'paid'), [scopedOrders]);
   const openOrders = useMemo(() => scopedOrders.filter((o) => o.status === 'open'), [scopedOrders]);
+  const voidOrders = useMemo(() => scopedOrders.filter((o) => o.status === 'void'), [scopedOrders]);
 
   const scopedIngredients = useMemo(
     () => (scope === 'all' ? allIngredients : allIngredients.filter((i) => i.outletId === activeOutletId)),
@@ -57,25 +66,30 @@ export const DashboardPage: React.FC = () => {
   );
   const lowStockCount = scopedIngredients.filter((i) => i.currentStock <= i.minStockAlert).length;
 
-  const totalRevenue = paidOrders.reduce((s, o) => s + o.grandTotal, 0);
+  // Standar Akuntansi HORECA Indonesia: pisahkan Net Sales, Service Charge, PBJT & Laba Kotor (Net - HPP)
+  const netSalesTotal = paidOrders.reduce((s, o) => s + getOrderNetSales(o), 0);
+  const serviceChargeTotal = paidOrders.reduce((s, o) => s + o.serviceChargeAmount, 0);
+  const pbjtTaxTotal = paidOrders.reduce((s, o) => s + o.taxAmount, 0);
+  const grossBillTotal = paidOrders.reduce((s, o) => s + o.grandTotal, 0);
   const totalCogs = paidOrders.reduce((s, o) => s + o.totalCogs, 0);
-  const grossProfit = totalRevenue - totalCogs;
-  const grossMarginPct = totalRevenue > 0 ? Math.round((grossProfit / totalRevenue) * 100) : 0;
-  const avgOrder = paidOrders.length > 0 ? Math.round(totalRevenue / paidOrders.length) : 0;
+  const grossProfit = Math.max(0, netSalesTotal - totalCogs);
+  const grossMarginPct = netSalesTotal > 0 ? Math.round((grossProfit / netSalesTotal) * 100) : 0;
+  const avgOrder = paidOrders.length > 0 ? Math.round(grossBillTotal / paidOrders.length) : 0;
 
-  // Chart data by order/time
   const chartData = useMemo(() => {
     return [...paidOrders]
       .reverse()
       .slice(-8)
-      .map((o) => ({
-        label: formatTime(o.paidAt || o.createdAt),
-        Omzet: o.grandTotal,
-        Laba: Math.max(0, o.grandTotal - o.totalCogs),
-      }));
+      .map((o) => {
+        const net = getOrderNetSales(o);
+        return {
+          label: formatTime(o.paidAt || o.createdAt),
+          'Penjualan Bersih': net,
+          'Laba Kotor': Math.max(0, net - o.totalCogs),
+        };
+      });
   }, [paidOrders]);
 
-  // Top Selling Menu Items
   const topMenus = useMemo(() => {
     const map = new Map<string, { name: string; qty: number; revenue: number }>();
     for (const o of paidOrders) {
@@ -91,7 +105,6 @@ export const DashboardPage: React.FC = () => {
       .slice(0, 6);
   }, [paidOrders]);
 
-  // Payment breakdown
   const paymentSummary = useMemo(() => {
     const methods = ['qris', 'cash', 'card', 'transfer'] as const;
     return methods.map((m) => ({
@@ -107,13 +120,14 @@ export const DashboardPage: React.FC = () => {
 
   const activeOutlet = outlets.find((o) => o.id === activeOutletId) ?? outlets[0];
 
-  const handleRunAiAdvisor = async () => {
+  const handleRunInsights = async () => {
     if (!isNeonApiConfigured || aiLoading) return;
     setAiLoading(true);
     try {
       const res = await fetchNeonAiInsights({
         outletName: scope === 'all' ? 'Seluruh Cabang H One' : activeOutlet?.name ?? 'H One POS',
-        totalRevenue,
+        netSales: netSalesTotal,
+        totalRevenue: grossBillTotal,
         grossProfit,
         grossMarginPct,
         orderCount: paidOrders.length,
@@ -127,153 +141,197 @@ export const DashboardPage: React.FC = () => {
       setAiResult({
         ok: false,
         status: 'gateway_error',
-        message: err instanceof Error ? err.message : 'Gagal menghubungi Neon AI Gateway',
+        message: err instanceof Error ? err.message : 'Gagal memuat analisa operasional.',
       });
     } finally {
       setAiLoading(false);
     }
   };
 
+  const handleExportSptpdCsv = () => {
+    const outletMap = new Map(outlets.map((o) => [o.id, o]));
+    const headers = [
+      'No Invoice',
+      'Tanggal',
+      'Outlet',
+      'NPWPD',
+      'Status',
+      'Pelanggan',
+      'Metode Bayar',
+      'Subtotal',
+      'Diskon & Poin',
+      'Penjualan Bersih (Net)',
+      'Service Charge',
+      'DPP PBJT',
+      'PBJT (UU HKPD)',
+      'Total Tagihan (Gross)',
+      'HPP (COGS)',
+      'Laba Kotor',
+      'Alasan Void',
+    ];
+    const rows = scopedOrders.map((o) => {
+      const out = outletMap.get(o.outletId);
+      const net = getOrderNetSales(o);
+      const dpp = o.dppAmount || net + o.serviceChargeAmount;
+      return [
+        o.invoiceNumber,
+        formatDateTime(o.paidAt || o.createdAt),
+        out?.name || o.outletId,
+        out?.npwpd || '-',
+        o.status.toUpperCase(),
+        o.customerName,
+        o.paymentMethod ? o.paymentMethod.toUpperCase() : '-',
+        o.subtotal,
+        o.discountAmount + o.pointsDiscountAmount,
+        net,
+        o.serviceChargeAmount,
+        dpp,
+        o.taxAmount,
+        o.grandTotal,
+        o.totalCogs,
+        Math.max(0, net - o.totalCogs),
+        o.voidReason || '',
+      ];
+    });
+    const tag = scope === 'all' ? 'semua-cabang' : activeOutlet?.code?.toLowerCase() || 'outlet';
+    downloadCsvFile(`h-one-pos-sptpd-pbjt-${tag}.csv`, headers, rows);
+  };
+
   return (
     <div className="space-y-5">
-      {/* Header + Multi-Outlet Filter */}
+      {/* Header + Scope Toggle + SPTPD Export */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold text-[#2B1D14]">Dashboard Owner & Laporan Omzet</h2>
-          <p className="text-xs text-[#6F5B4E]">
-            Ringkasan performa penjualan, estimasi laba kotor berbasis resep (HPP), dan menu terlaris.
+          <h2 className="text-xl font-extrabold text-[#0F4C5C]">Dashboard Owner, HPP & Rekap PBJT</h2>
+          <p className="text-xs text-[#3A6B74]">
+            Pemisahan akuntansi HORECA: Penjualan Bersih, Liabilitas Service Charge, PBJT 10% (SPTPD), dan margin laba kotor.
           </p>
         </div>
 
-        <div className="inline-flex bg-[#FFFDF9] border border-[#E5DBCC] rounded-xl p-1 self-start">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setScope('outlet')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-              scope === 'outlet' ? 'bg-[#2B1D14] text-white' : 'text-[#5A4638]'
-            }`}
+            type="button"
+            onClick={handleExportSptpdCsv}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E0F7F4] border border-[#2A9D8F]/50 text-[#0F4C5C] text-xs font-extrabold hover:bg-[#C9EFEA] cursor-pointer"
           >
-            Cabang Aktif
+            <Download className="w-3.5 h-3.5 text-[#187C81]" />
+            Ekspor CSV SPTPD PBJT
           </button>
-          <button
-            onClick={() => setScope('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-              scope === 'all' ? 'bg-[#D9632B] text-white' : 'text-[#5A4638]'
-            }`}
-          >
-            Semua Cabang ({outlets.length})
-          </button>
+
+          <div className="inline-flex bg-white border border-[#A8DADC] rounded-full p-1">
+            <button
+              type="button"
+              onClick={() => setScope('outlet')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                scope === 'outlet' ? 'bg-[#0F4C5C] text-[#F7FFFD]' : 'text-[#3A6B74]'
+              }`}
+            >
+              Cabang Aktif
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('all')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                scope === 'all' ? 'bg-[#187C81] text-[#F7FFFD]' : 'text-[#3A6B74]'
+              }`}
+            >
+              Semua Cabang ({outlets.length})
+            </button>
+          </div>
         </div>
       </div>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC]">
-          <div className="flex items-center justify-between text-xs text-[#6F5B4E] font-semibold">
-            <span>Total Omzet</span>
-            <TrendingUp className="w-4 h-4 text-[#D9632B]" />
+        <div className="p-5 rounded-3xl bg-white border border-[#A8DADC]/70 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#3A6B74] font-bold">
+            <span>Penjualan Bersih (Net)</span>
+            <TrendingUp className="w-4 h-4 text-[#187C81]" />
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#2B1D14]">
-            {formatIDR(totalRevenue)}
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#0F4C5C]">
+            {formatIDR(netSalesTotal)}
           </div>
-          <div className="text-[11px] text-[#2F7D4E] font-semibold mt-1">
-            {paidOrders.length} transaksi lunas
+          <div className="text-[11px] text-[#2A9D8F] font-bold mt-1">
+            {paidOrders.length} lunas • Bruto {formatIDR(grossBillTotal)}
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC]">
-          <div className="flex items-center justify-between text-xs text-[#6F5B4E] font-semibold">
-            <span>Laba Kotor (Est. HPP)</span>
-            <Wallet className="w-4 h-4 text-[#2F7D4E]" />
+        <div className="p-5 rounded-3xl bg-white border border-[#A8DADC]/70 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#3A6B74] font-bold">
+            <span>Laba Kotor (Net − HPP)</span>
+            <Wallet className="w-4 h-4 text-[#2A9D8F]" />
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#2F7D4E]">
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#187C81]">
             {formatIDR(grossProfit)}
           </div>
-          <div className="text-[11px] text-[#6F5B4E] mt-1 tabular-nums">
+          <div className="text-[11px] text-[#3A6B74] mt-1 tabular-nums">
             Margin {grossMarginPct}% • HPP {formatIDR(totalCogs)}
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC]">
-          <div className="flex items-center justify-between text-xs text-[#6F5B4E] font-semibold">
-            <span>Rata-Rata Struk</span>
-            <Receipt className="w-4 h-4 text-[#2B1D14]" />
+        <div className="p-5 rounded-3xl bg-[#E0F7F4]/70 border border-[#A8DADC] shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#0F4C5C] font-bold">
+            <span>Liabilitas PBJT & Service</span>
+            <Landmark className="w-4 h-4 text-[#187C81]" />
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#2B1D14]">
-            {formatIDR(avgOrder)}
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#0F4C5C]">
+            {formatIDR(pbjtTaxTotal)}
           </div>
-          <div className="text-[11px] text-[#BA4E1B] font-semibold mt-1">
-            {openOrders.length} Open Bill berjalan
+          <div className="text-[11px] text-[#3A6B74] font-semibold mt-1 tabular-nums">
+            PBJT (SPTPD) • Service {formatIDR(serviceChargeTotal)}
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC]">
-          <div className="flex items-center justify-between text-xs text-[#6F5B4E] font-semibold">
-            <span>Kesehatan Stok</span>
-            <AlertTriangle className={`w-4 h-4 ${lowStockCount > 0 ? 'text-[#C23B2B]' : 'text-[#2F7D4E]'}`} />
+        <div className="p-5 rounded-3xl bg-white border border-[#A8DADC]/70 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#3A6B74] font-bold">
+            <span>Rata-Rata & Kesehatan Stok</span>
+            <AlertTriangle className={`w-4 h-4 ${lowStockCount > 0 ? 'text-[#B91C1C]' : 'text-[#2A9D8F]'}`} />
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums">
-            {lowStockCount > 0 ? (
-              <span className="text-[#C23B2B]">{lowStockCount} Menipis</span>
-            ) : (
-              <span className="text-[#2F7D4E]">Semua Aman</span>
-            )}
+          <div className="text-xl sm:text-2xl font-extrabold mt-2 tabular-nums text-[#0F4C5C]">
+            {formatIDR(avgOrder)}
           </div>
-          <div className="text-[11px] text-[#6F5B4E] mt-1">
-            Dari {scopedIngredients.length} bahan baku terpantau
+          <div className="text-[11px] mt-1 font-bold">
+            <span className="text-[#187C81]">{openOrders.length} Open Bill</span>
+            {voidOrders.length > 0 && <span className="text-[#B91C1C]"> • {voidOrders.length} VOID</span>}
+            {lowStockCount > 0 && <span className="text-[#B91C1C]"> • {lowStockCount} stok menipis</span>}
           </div>
         </div>
       </div>
 
-      {/* Neon AI Gateway Business Advisor */}
+      {/* Operational Insights Banner — Deep Petroleum Teal */}
       {isNeonApiConfigured && (
-        <div className="p-5 rounded-2xl bg-[#2B1D14] text-[#F7F3EC] space-y-3">
+        <div className="p-5 rounded-[28px] bg-gradient-to-r from-[#0F4C5C] to-[#187C81] text-[#F7FFFD] space-y-3 shadow-md">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#D9632B] text-white flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-white/15 text-[#A8DADC] flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-extrabold text-sm">AI Business Advisor (Neon AI Gateway)</h3>
-                <p className="text-[11px] text-[#D8CBB8]">
-                  Analisa otomatis omzet, margin HPP, menu terlaris, dan stok menipis menggunakan Neon AI Gateway.
+                <h3 className="font-extrabold text-sm">Analisa Operasional & Margin HORECA</h3>
+                <p className="text-[11px] text-[#E0F7F4]/85">
+                  Rekomendasi taktis otomatis berbasis penjualan bersih, margin HPP, menu terlaris, dan stok kritis.
                 </p>
               </div>
             </div>
             <button
-              onClick={handleRunAiAdvisor}
+              type="button"
+              onClick={handleRunInsights}
               disabled={aiLoading}
-              className="px-4 py-2 rounded-xl bg-[#D9632B] text-white text-xs font-extrabold hover:bg-[#BA4E1B] disabled:opacity-60 self-start sm:self-auto shrink-0"
+              className="px-5 py-2.5 rounded-full bg-[#F7FFFD] text-[#0F4C5C] text-xs font-extrabold hover:bg-[#E0F7F4] disabled:opacity-60 self-start sm:self-auto shrink-0 cursor-pointer"
             >
-              {aiLoading ? 'Menganalisa...' : 'Minta Rekomendasi AI'}
+              {aiLoading ? 'Menganalisa...' : 'Jalankan Analisa Outlet'}
             </button>
           </div>
 
           {aiResult && (
-            <div className="p-3.5 rounded-xl bg-white/10 border border-white/15 text-xs space-y-2">
+            <div className="p-4 rounded-2xl bg-white/10 border border-white/15 text-xs space-y-1.5">
               {aiResult.status === 'completed' ? (
                 <>
-                  <div className="text-[10px] font-mono text-[#FDBA74]">Model: {aiResult.model}</div>
-                  <div className="whitespace-pre-line leading-relaxed">{aiResult.insight}</div>
+                  <div className="text-[10px] font-mono text-[#A8DADC]">Engine: {aiResult.model}</div>
+                  <div className="whitespace-pre-line leading-relaxed text-[#F7FFFD]">{aiResult.insight}</div>
                 </>
-              ) : aiResult.status === 'credits_required' ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <strong>Neon AI Gateway Terhubung</strong> ({aiResult.catalogCount} model ditemukan di katalog), namun akun belum memiliki AI Gateway credits.
-                  </div>
-                  {aiResult.recoveryUrl && (
-                    <a
-                      href={aiResult.recoveryUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D9632B] text-white font-bold"
-                    >
-                      Tambah Credits
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
               ) : (
-                <div className="text-[#FCA5A5]">{aiResult.message || 'Terjadi kendala saat memanggil AI Gateway.'}</div>
+                <div className="text-[#FCA5A5]">{aiResult.message || 'Gagal memuat analisa operasional.'}</div>
               )}
             </div>
           )}
@@ -282,38 +340,37 @@ export const DashboardPage: React.FC = () => {
 
       {/* Charts + Top Menu */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 p-5 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="font-extrabold text-sm">Grafik Omzet vs Laba Kotor</h3>
-              <p className="text-[11px] text-[#6F5B4E]">Perbandingan transaksi terbaru</p>
-            </div>
+        <div className="lg:col-span-2 p-5 rounded-[28px] bg-white border border-[#A8DADC]/70 space-y-4">
+          <div>
+            <h3 className="font-extrabold text-sm text-[#0F4C5C]">Grafik Penjualan Bersih vs Laba Kotor</h3>
+            <p className="text-[11px] text-[#3A6B74]">Perbandingan transaksi lunas terbaru (di luar titipan PBJT & Service)</p>
           </div>
           <div className="h-64 w-full">
             {chartData.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-xs text-[#6F5B4E]">
+              <div className="h-full flex items-center justify-center text-xs text-[#3A6B74]">
                 Belum ada transaksi lunas pada filter ini.
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#EDE5D8" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#6F5B4E' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E0F7F4" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#3A6B74' }} />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#6F5B4E' }}
+                    tick={{ fontSize: 11, fill: '#3A6B74' }}
                     tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
                   />
                   <Tooltip
                     formatter={(val: number) => formatIDR(val)}
                     contentStyle={{
-                      backgroundColor: '#FFFDF9',
-                      borderColor: '#E5DBCC',
-                      borderRadius: '12px',
+                      backgroundColor: '#F7FFFD',
+                      borderColor: '#A8DADC',
+                      borderRadius: '16px',
                       fontSize: '12px',
+                      color: '#0F4C5C',
                     }}
                   />
-                  <Bar dataKey="Omzet" fill="#D9632B" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="Laba" fill="#2F7D4E" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Penjualan Bersih" fill="#187C81" radius={[8, 8, 0, 0]} />
+                  <Bar dataKey="Laba Kotor" fill="#2A9D8F" radius={[8, 8, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -322,26 +379,29 @@ export const DashboardPage: React.FC = () => {
 
         {/* Top Menu & Payment Breakdown */}
         <div className="space-y-5">
-          <div className="p-5 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] space-y-3">
-            <h3 className="font-extrabold text-sm flex items-center gap-1.5">
-              <Award className="w-4 h-4 text-[#D9632B]" />
-              Menu Terlaris
-            </h3>
+          <div className="p-5 rounded-[28px] bg-white border border-[#A8DADC]/70 space-y-3">
+            <div>
+              <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[#187C81]" />
+                Menu Terlaris
+              </h3>
+              <p className="text-[10px] text-[#3A6B74]">Nominal termasuk varian & add-on terpilih</p>
+            </div>
             {topMenus.length === 0 ? (
-              <div className="text-xs text-[#6F5B4E]">Belum ada data penjualan.</div>
+              <div className="text-xs text-[#3A6B74]">Belum ada data penjualan.</div>
             ) : (
               <div className="space-y-2.5">
                 {topMenus.map((m, idx) => (
                   <div key={m.name} className="flex items-center justify-between text-xs gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-5 h-5 rounded-md bg-[#FCECE3] text-[#BA4E1B] font-extrabold text-[10px] flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-full bg-[#E0F7F4] text-[#0F4C5C] font-extrabold text-[10px] flex items-center justify-center shrink-0">
                         {idx + 1}
                       </span>
-                      <span className="font-bold truncate">{m.name}</span>
+                      <span className="font-bold text-[#0F4C5C] truncate">{m.name}</span>
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
-                      <div className="font-extrabold">{m.qty}x</div>
-                      <div className="text-[10px] text-[#6F5B4E]">{formatIDR(m.revenue)}</div>
+                      <div className="font-extrabold text-[#0F4C5C]">{m.qty}x</div>
+                      <div className="text-[10px] text-[#3A6B74]">{formatIDR(m.revenue)}</div>
                     </div>
                   </div>
                 ))}
@@ -349,14 +409,17 @@ export const DashboardPage: React.FC = () => {
             )}
           </div>
 
-          <div className="p-5 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] space-y-2.5">
-            <h3 className="font-extrabold text-sm">Rekap Metode Pembayaran</h3>
+          <div className="p-5 rounded-[28px] bg-white border border-[#A8DADC]/70 space-y-2.5">
+            <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-1.5">
+              <Receipt className="w-4 h-4 text-[#187C81]" />
+              Rekap Metode Pembayaran
+            </h3>
             {paymentSummary.map((p) => (
               <div key={p.method} className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#6F5B4E]">
+                <span className="font-bold text-[#3A6B74]">
                   {p.method} ({p.count})
                 </span>
-                <span className="font-extrabold tabular-nums">{formatIDR(p.total)}</span>
+                <span className="font-extrabold tabular-nums text-[#0F4C5C]">{formatIDR(p.total)}</span>
               </div>
             ))}
           </div>
@@ -364,43 +427,48 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Recent Transactions Table */}
-      <div className="p-5 rounded-2xl bg-[#FFFDF9] border border-[#E5DBCC] space-y-3">
-        <h3 className="font-extrabold text-sm">Riwayat Transaksi Terbaru</h3>
+      <div className="p-5 rounded-[28px] bg-white border border-[#A8DADC]/70 space-y-3">
+        <h3 className="font-extrabold text-sm text-[#0F4C5C]">Riwayat Transaksi & Kontrol VOID</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-[#E5DBCC] text-[#6F5B4E]">
-                <th className="py-2 pr-3">Invoice</th>
-                <th className="py-2 px-3">Pelanggan / Meja</th>
-                <th className="py-2 px-3">Metode</th>
-                <th className="py-2 px-3">Sync</th>
-                <th className="py-2 px-3 text-right">Total</th>
-                <th className="py-2 pl-3 text-right">Struk</th>
+              <tr className="border-b border-[#A8DADC]/60 text-[#3A6B74]">
+                <th className="py-2.5 pr-3">Invoice</th>
+                <th className="py-2.5 px-3">Pelanggan / Meja</th>
+                <th className="py-2.5 px-3">Status / Metode</th>
+                <th className="py-2.5 px-3">Sync</th>
+                <th className="py-2.5 px-3 text-right">PBJT</th>
+                <th className="py-2.5 px-3 text-right">Total</th>
+                <th className="py-2.5 pl-3 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EDE5D8]">
-              {scopedOrders.slice(0, 15).map((o) => (
-                <tr key={o.id}>
+            <tbody className="divide-y divide-[#E0F7F4]">
+              {scopedOrders.slice(0, 20).map((o) => (
+                <tr key={o.id} className={o.status === 'void' ? 'opacity-65' : ''}>
                   <td className="py-2.5 pr-3">
-                    <div className="font-mono font-bold text-[11px]">{o.invoiceNumber}</div>
-                    <div className="text-[10px] text-[#6F5B4E]">{formatDateTime(o.createdAt)}</div>
+                    <div className="font-mono font-bold text-[11px] text-[#0F4C5C]">{o.invoiceNumber}</div>
+                    <div className="text-[10px] text-[#3A6B74]">{formatDateTime(o.createdAt)}</div>
                   </td>
                   <td className="py-2.5 px-3">
-                    <div className="font-bold">{o.customerName}</div>
-                    <div className="text-[10px] text-[#6F5B4E]">
-                      {o.tableName || 'Takeaway'} • {o.items.length} item
+                    <div className="font-bold text-[#0F4C5C]">{o.customerName}</div>
+                    <div className="text-[10px] text-[#3A6B74]">
+                      {o.tableName || 'Takeaway'} • {getOrderTotalItemQty(o)} item
                     </div>
                   </td>
                   <td className="py-2.5 px-3 uppercase font-bold text-[11px]">
                     {o.status === 'open' ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">OPEN BILL</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">OPEN BILL</span>
+                    ) : o.status === 'void' ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B]">VOID</span>
                     ) : (
-                      o.paymentMethod || '-'
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C]">
+                        {o.paymentMethod || 'LUNAS'}
+                      </span>
                     )}
                   </td>
                   <td className="py-2.5 px-3">
                     {o.syncedAt ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2F7D4E]">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2A9D8F]">
                         <Cloud className="w-3.5 h-3.5" />
                         Synced
                       </span>
@@ -411,17 +479,34 @@ export const DashboardPage: React.FC = () => {
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-extrabold tabular-nums">
+                  <td className="py-2.5 px-3 text-right tabular-nums text-[#3A6B74]">
+                    {formatIDR(o.taxAmount)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-extrabold tabular-nums text-[#0F4C5C]">
                     {formatIDR(o.grandTotal)}
                   </td>
                   <td className="py-2.5 pl-3 text-right">
-                    <button
-                      onClick={() => setPreviewOrder(o)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6F0] border border-[#E5DBCC] hover:border-[#D9632B] text-[11px] font-bold"
-                    >
-                      <Printer className="w-3 h-3" />
-                      Struk
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewOrder(o)}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#E0F7F4] text-[#0F4C5C] hover:bg-[#A8DADC]/70 text-[11px] font-bold cursor-pointer"
+                      >
+                        <Printer className="w-3 h-3 text-[#187C81]" />
+                        Struk
+                      </button>
+                      {o.status !== 'void' && (
+                        <button
+                          type="button"
+                          onClick={() => setVoidTarget(o)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FEE2E2] text-[#991B1B] hover:bg-[#FECACA] text-[11px] font-bold cursor-pointer"
+                          title="Batalkan transaksi dengan PIN Owner/Manager"
+                        >
+                          <Ban className="w-3 h-3" />
+                          Void
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -430,11 +515,53 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Audit Trail Log */}
+      {auditLogs.length > 0 && (
+        <div className="p-5 rounded-[28px] bg-white border border-[#A8DADC]/70 space-y-3">
+          <h3 className="font-extrabold text-sm text-[#0F4C5C] flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-[#187C81]" />
+            Audit Trail Keamanan (VOID, Split Bill & Tutup Shift)
+          </h3>
+          <div className="space-y-2">
+            {auditLogs.slice(0, 10).map((log) => (
+              <div
+                key={log.id}
+                className="flex flex-wrap items-center justify-between gap-2 text-xs py-2 border-b border-[#E0F7F4] last:border-0"
+              >
+                <div>
+                  <span className="px-2 py-0.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C] font-extrabold text-[10px] uppercase mr-2">
+                    {log.action.replace('_', ' ')}
+                  </span>
+                  <span className="font-bold text-[#0F4C5C]">{log.actorName}</span>
+                  <span className="text-[#3A6B74] ml-2">{log.reason}</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#3A6B74]">
+                  {formatDateTime(log.createdAt)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {previewOrder && previewOutlet && (
         <ReceiptModal
           order={previewOrder}
           outlet={previewOutlet}
           onClose={() => setPreviewOrder(null)}
+          onRequestVoid={(ord) => {
+            setPreviewOrder(null);
+            setVoidTarget(ord);
+          }}
+        />
+      )}
+
+      {voidTarget && (
+        <VoidOrderModal
+          order={voidTarget}
+          isOnline={isOnline}
+          onClose={() => setVoidTarget(null)}
+          onVoided={() => setVoidTarget(null)}
         />
       )}
     </div>

@@ -15,28 +15,28 @@ import type {
 
 const DEFAULT_QRIS_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="220" height="220">
-    <rect width="220" height="220" rx="14" fill="#FFFDF9" stroke="#2B1D14" stroke-width="4"/>
-    <rect x="20" y="20" width="52" height="52" rx="6" fill="none" stroke="#2B1D14" stroke-width="8"/>
-    <rect x="34" y="34" width="24" height="24" rx="2" fill="#2B1D14"/>
-    <rect x="148" y="20" width="52" height="52" rx="6" fill="none" stroke="#2B1D14" stroke-width="8"/>
-    <rect x="162" y="34" width="24" height="24" rx="2" fill="#2B1D14"/>
-    <rect x="20" y="148" width="52" height="52" rx="6" fill="none" stroke="#2B1D14" stroke-width="8"/>
-    <rect x="34" y="162" width="24" height="24" rx="2" fill="#2B1D14"/>
-    <rect x="92" y="26" width="12" height="12" fill="#2B1D14"/>
-    <rect x="114" y="26" width="12" height="24" fill="#2B1D14"/>
-    <rect x="92" y="50" width="24" height="12" fill="#2B1D14"/>
-    <rect x="24" y="92" width="24" height="12" fill="#2B1D14"/>
-    <rect x="60" y="92" width="12" height="24" fill="#2B1D14"/>
-    <rect x="86" y="86" width="48" height="48" rx="10" fill="#D9632B"/>
-    <text x="110" y="116" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="16" fill="#FFFDF9">H1</text>
-    <rect x="148" y="92" width="18" height="12" fill="#2B1D14"/>
-    <rect x="178" y="92" width="18" height="28" fill="#2B1D14"/>
-    <rect x="148" y="120" width="24" height="12" fill="#2B1D14"/>
-    <rect x="92" y="148" width="16" height="22" fill="#2B1D14"/>
-    <rect x="120" y="148" width="22" height="14" fill="#2B1D14"/>
-    <rect x="156" y="148" width="14" height="44" fill="#2B1D14"/>
-    <rect x="180" y="166" width="18" height="26" fill="#2B1D14"/>
-    <rect x="92" y="182" width="48" height="14" fill="#2B1D14"/>
+    <rect width="220" height="220" rx="18" fill="#F7FFFD" stroke="#0F4C5C" stroke-width="4"/>
+    <rect x="20" y="20" width="52" height="52" rx="8" fill="none" stroke="#0F4C5C" stroke-width="8"/>
+    <rect x="34" y="34" width="24" height="24" rx="4" fill="#0F4C5C"/>
+    <rect x="148" y="20" width="52" height="52" rx="8" fill="none" stroke="#0F4C5C" stroke-width="8"/>
+    <rect x="162" y="34" width="24" height="24" rx="4" fill="#0F4C5C"/>
+    <rect x="20" y="148" width="52" height="52" rx="8" fill="none" stroke="#0F4C5C" stroke-width="8"/>
+    <rect x="34" y="162" width="24" height="24" rx="4" fill="#0F4C5C"/>
+    <rect x="92" y="26" width="12" height="12" rx="2" fill="#0F4C5C"/>
+    <rect x="114" y="26" width="12" height="24" rx="2" fill="#187C81"/>
+    <rect x="92" y="50" width="24" height="12" rx="2" fill="#0F4C5C"/>
+    <rect x="24" y="92" width="24" height="12" rx="2" fill="#187C81"/>
+    <rect x="60" y="92" width="12" height="24" rx="2" fill="#0F4C5C"/>
+    <rect x="86" y="86" width="48" height="48" rx="12" fill="#187C81"/>
+    <text x="110" y="116" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="16" fill="#F7FFFD">H1</text>
+    <rect x="148" y="92" width="18" height="12" rx="2" fill="#0F4C5C"/>
+    <rect x="178" y="92" width="18" height="28" rx="2" fill="#2A9D8F"/>
+    <rect x="148" y="120" width="24" height="12" rx="2" fill="#0F4C5C"/>
+    <rect x="92" y="148" width="16" height="22" rx="2" fill="#0F4C5C"/>
+    <rect x="120" y="148" width="22" height="14" rx="2" fill="#187C81"/>
+    <rect x="156" y="148" width="14" height="44" rx="2" fill="#0F4C5C"/>
+    <rect x="180" y="166" width="18" height="26" rx="2" fill="#2A9D8F"/>
+    <rect x="92" y="182" width="48" height="14" rx="3" fill="#0F4C5C"/>
   </svg>`
 )}`;
 
@@ -54,9 +54,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
 
   const tenant: Tenant = {
     id: tenantId,
-    name: 'H One Coffee & Eatery Group',
-    slug: 'h-one-group',
-    plan: 'growth',
+    name: 'PT H One Kuliner Nusantara',
+    slug: 'h-one-kuliner',
+    plan: 'enterprise',
     createdAt: hoursAgo(240),
   };
 
@@ -66,8 +66,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tenantId,
       code: 'KMG',
       name: 'H One Cafe & Resto — Kemang',
+      npwpd: 'P.1.0004821.02.11',
       address: 'Jl. Kemang Raya No. 48, Jakarta Selatan',
-      phone: '021-7198-4421',
+      phone: '021-5000-4101',
       operationMode: 'resto',
       taxEnabled: true,
       taxRate: 10,
@@ -76,7 +77,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       qrisImageUrl: DEFAULT_QRIS_SVG,
       qrisLabel: 'QRIS H ONE KEMANG (NMID: ID10260088192)',
       receiptPaperWidth: 58,
-      receiptFooter: 'Terima kasih! Follow @hone.coffee untuk promo member.',
+      receiptFooter: 'Terima kasih! Kunjungi hone-demo.id untuk info promo member.',
       pointEarnUnit: 10000,
       pointRedeemValue: 1000,
       createdAt: hoursAgo(240),
@@ -86,8 +87,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tenantId,
       code: 'SCB',
       name: 'H One Express Coffee — SCBD',
-      address: 'Pacific Place Lt. LG, SCBD Jakarta',
-      phone: '021-5797-3109',
+      npwpd: 'P.1.0004822.02.11',
+      address: 'Distrik Niaga SCBD Lot 12, Jakarta Selatan',
+      phone: '021-5000-4102',
       operationMode: 'cafe',
       taxEnabled: true,
       taxRate: 10,
@@ -96,14 +98,13 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       qrisImageUrl: DEFAULT_QRIS_SVG,
       qrisLabel: 'QRIS H ONE SCBD (NMID: ID10260088199)',
       receiptPaperWidth: 58,
-      receiptFooter: 'Kopi segar setiap hari • H One Express',
+      receiptFooter: 'Kopi segar setiap hari • H One Express Coffee',
       pointEarnUnit: 10000,
       pointRedeemValue: 1000,
       createdAt: hoursAgo(180),
     },
   ];
 
-  // Dining tables for Kemang (Resto mode) & SCBD (Cafe mode)
   const tables: DiningTable[] = [
     ...Array.from({ length: 10 }, (_, idx) => {
       const n = idx + 1;
@@ -294,7 +295,6 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       modifierGroups: [drinkModifiers[0]],
       createdAt: hoursAgo(200),
     },
-    // Outlet 2: SCBD Express
     {
       id: 'menu-scb-kopisusu',
       tenantId,
@@ -331,7 +331,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     },
   ];
 
-  // Raw Ingredients matching infographic (kopi, susu, beras, etc.)
+  // Master bahan baku dapur & bar (BOM / HPP)
   const ingredients: Ingredient[] = [
     {
       id: 'ing-kopi',
@@ -341,7 +341,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       unit: 'gr',
       currentStock: 1850,
       minStockAlert: 500,
-      costPerUnit: 260, // Rp 260/gr (Rp 260.000/kg)
+      costPerUnit: 260,
       updatedAt: hoursAgo(2),
     },
     {
@@ -352,7 +352,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       unit: 'ml',
       currentStock: 4200,
       minStockAlert: 3000,
-      costPerUnit: 22, // Rp 22.000/liter
+      costPerUnit: 22,
       updatedAt: hoursAgo(2),
     },
     {
@@ -363,7 +363,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       unit: 'gr',
       currentStock: 6500,
       minStockAlert: 2000,
-      costPerUnit: 18, // Rp 18.000/kg
+      costPerUnit: 18,
       updatedAt: hoursAgo(2),
     },
     {
@@ -372,7 +372,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       outletId: outletKemangId,
       name: 'Ayam Fillet / Potong',
       unit: 'gr',
-      currentStock: 950, // Deliberately low to showcase Alert Stok Menipis!
+      currentStock: 950,
       minStockAlert: 1200,
       costPerUnit: 55,
       updatedAt: hoursAgo(2),
@@ -395,7 +395,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       name: 'Bubuk Matcha Uji',
       unit: 'gr',
       currentStock: 180,
-      minStockAlert: 200, // Low stock alert!
+      minStockAlert: 200,
       costPerUnit: 850,
       updatedAt: hoursAgo(2),
     },
@@ -449,13 +449,14 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     { id: 'rec-12', tenantId, outletId: outletScbdId, menuItemId: 'menu-scb-kopisusu', ingredientId: 'ing-scb-susu', qtyPerServing: 150 },
   ];
 
+  // Data member sintetis
   const members: Member[] = [
     {
       id: 'mem-1',
       tenantId,
       outletId: outletKemangId,
-      name: 'Nadia Putri',
-      phone: '081288991122',
+      name: 'Farhan Mahendra',
+      phone: '08110001001',
       points: 45,
       totalSpent: 645000,
       visitCount: 9,
@@ -465,8 +466,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       id: 'mem-2',
       tenantId,
       outletId: outletKemangId,
-      name: 'Raka Pratama',
-      phone: '081377665544',
+      name: 'Clarissa Tanuwijaya',
+      phone: '08110001002',
       points: 28,
       totalSpent: 410000,
       visitCount: 5,
@@ -476,8 +477,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       id: 'mem-3',
       tenantId,
       outletId: outletKemangId,
-      name: 'Sinta Dewi',
-      phone: '085611223344',
+      name: 'Dimas Saputro',
+      phone: '08110001003',
       points: 12,
       totalSpent: 185000,
       visitCount: 3,
@@ -490,11 +491,11 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       id: 'shift-kmg-open',
       tenantId,
       outletId: outletKemangId,
-      cashierName: 'Dina (Shift Pagi-Siang)',
+      cashierName: 'Kania Prameswari (Shift Pagi-Siang)',
       openedAt: hoursAgo(5),
       closedAt: null,
       openingCash: 500000,
-      expectedCash: 728000,
+      expectedCash: 722915,
       actualCash: null,
       cashDifference: null,
       status: 'open',
@@ -503,7 +504,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       id: 'shift-scb-open',
       tenantId,
       outletId: outletScbdId,
-      cashierName: 'Bima (Barista Kasir)',
+      cashierName: 'Gibran Prasetyo (Barista Kasir)',
       openedAt: hoursAgo(4),
       closedAt: null,
       openingCash: 300000,
@@ -514,8 +515,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
     },
   ];
 
-  // Sample Orders:
-  // 1) Open Bill on Meja 7 matching the exact infographic items!
+  // Transaksi sampel awal (1 Open Bill aktif + 4 transaksi lunas hari ini)
   const orders: Order[] = [
     {
       id: 'ord-live-meja7',
@@ -525,9 +525,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tableId: 'tbl-kmg-7',
       tableName: 'Meja 7',
       memberId: 'mem-1',
-      memberName: 'Nadia Putri',
-      invoiceNumber: 'KMG-DEV01-261202-0004',
-      customerName: 'Nadia Putri',
+      memberName: 'Farhan Mahendra',
+      invoiceNumber: 'KMG-DEV01-261203-0004',
+      customerName: 'Farhan Mahendra',
       orderType: 'dine_in',
       status: 'open',
       items: [
@@ -628,16 +628,16 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       pointsDiscountAmount: 0,
       pointsEarned: 0,
       serviceChargeAmount: 11050,
+      dppAmount: 232050,
       taxAmount: 23205,
       grandTotal: 255255,
       totalCogs: 55370,
-      createdByRole: 'waiter',
+      createdByRole: 'cashier',
       createdOffline: false,
       syncedAt: minsAgo(6),
       createdAt: minsAgo(6),
       paidAt: null,
     },
-    // Historical Paid Orders today for Dashboard KPIs & Charts
     {
       id: 'ord-paid-1',
       tenantId,
@@ -646,9 +646,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tableId: 'tbl-kmg-2',
       tableName: 'Meja 2',
       memberId: 'mem-2',
-      memberName: 'Raka Pratama',
-      invoiceNumber: 'KMG-DEV01-261202-0001',
-      customerName: 'Raka Pratama',
+      memberName: 'Clarissa Tanuwijaya',
+      invoiceNumber: 'KMG-DEV01-261203-0001',
+      customerName: 'Clarissa Tanuwijaya',
       orderType: 'dine_in',
       status: 'paid',
       items: [
@@ -687,8 +687,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       discountAmount: 0,
       pointsRedeemed: 0,
       pointsDiscountAmount: 0,
-      pointsEarned: 15,
+      pointsEarned: 13,
       serviceChargeAmount: 6600,
+      dppAmount: 138600,
       taxAmount: 13860,
       grandTotal: 152460,
       totalCogs: 30140,
@@ -710,7 +711,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tableName: 'Meja 4',
       memberId: null,
       memberName: null,
-      invoiceNumber: 'KMG-DEV01-261202-0002',
+      invoiceNumber: 'KMG-DEV01-261203-0002',
       customerName: 'Tamu Meja 4',
       orderType: 'dine_in',
       status: 'paid',
@@ -752,6 +753,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       pointsDiscountAmount: 0,
       pointsEarned: 0,
       serviceChargeAmount: 9650,
+      dppAmount: 202650,
       taxAmount: 20265,
       grandTotal: 222915,
       totalCogs: 59760,
@@ -772,9 +774,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tableId: null,
       tableName: null,
       memberId: 'mem-3',
-      memberName: 'Sinta Dewi',
-      invoiceNumber: 'KMG-DEV01-261202-0003',
-      customerName: 'Sinta Dewi',
+      memberName: 'Dimas Saputro',
+      invoiceNumber: 'KMG-DEV01-261203-0003',
+      customerName: 'Dimas Saputro',
       orderType: 'takeaway',
       status: 'paid',
       items: [
@@ -813,8 +815,9 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       discountAmount: 0,
       pointsRedeemed: 0,
       pointsDiscountAmount: 0,
-      pointsEarned: 18,
+      pointsEarned: 15,
       serviceChargeAmount: 7900,
+      dppAmount: 165900,
       taxAmount: 16590,
       grandTotal: 182490,
       totalCogs: 30240,
@@ -827,7 +830,6 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       createdAt: hoursAgo(1.2),
       paidAt: hoursAgo(1),
     },
-    // Outlet 2 SCBD sample order
     {
       id: 'ord-scb-1',
       tenantId,
@@ -837,8 +839,8 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       tableName: null,
       memberId: null,
       memberName: null,
-      invoiceNumber: 'SCB-DEV02-261202-0001',
-      customerName: 'Walk-in SCBD',
+      invoiceNumber: 'SCB-DEV02-261203-0001',
+      customerName: 'Tamu Walk-in SCBD',
       orderType: 'takeaway',
       status: 'paid',
       items: [
@@ -864,6 +866,7 @@ export async function seedDatabaseIfEmpty(): Promise<void> {
       pointsDiscountAmount: 0,
       pointsEarned: 0,
       serviceChargeAmount: 0,
+      dppAmount: 58000,
       taxAmount: 5800,
       grandTotal: 63800,
       totalCogs: 15240,

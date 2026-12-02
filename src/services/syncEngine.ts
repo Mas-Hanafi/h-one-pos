@@ -1,13 +1,31 @@
 import { db } from '../db/dexie';
 import { generateId } from '../lib/format';
 import {
+  fetchCloudWorkspaceSnapshot,
   isNeonApiConfigured,
+  loadStoredSession,
+  pushAuditLogToNeon,
+  pushCloudWorkspaceSnapshot,
   pushOrderToNeon,
   pushShiftToNeon,
   pushStockMovementToNeon,
 } from '../lib/neonClient';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import type { OutboxRecord } from '../types/pos';
+import type {
+  AuditLogRecord,
+  Category,
+  DiningTable,
+  Ingredient,
+  Member,
+  MenuItem,
+  Order,
+  OutboxRecord,
+  Outlet,
+  PointTransaction,
+  RecipeItem,
+  Shift,
+  StockMovement,
+  Tenant,
+} from '../types/pos';
 
 export async function enqueueOutbox(
   record: Omit<OutboxRecord, 'id' | 'status' | 'retryCount' | 'createdAt' | 'syncedAt'>
@@ -30,21 +48,12 @@ export async function enqueueOutbox(
 export interface SyncRunResult {
   syncedCount: number;
   failedCount: number;
-  mode: 'neon' | 'supabase' | 'local-cloud-sim';
+  mode: 'neon' | 'local-offline';
 }
 
-/**
- * Flush pending outbox queue FIFO.
- * 1. Neon Functions (`posapi`) -> Lakebase Postgres (preferred when Neon is configured)
- * 2. Supabase Postgres (if configured)
- * 3. Local-First portfolio simulation (when running completely offline / unlinked)
- */
 export async function flushOutboxQueue(isEffectivelyOnline: boolean): Promise<SyncRunResult> {
-  const mode: SyncRunResult['mode'] = isNeonApiConfigured
-    ? 'neon'
-    : isSupabaseConfigured
-    ? 'supabase'
-    : 'local-cloud-sim';
+  const hasSession = Boolean(loadStoredSession()?.token);
+  const mode: SyncRunResult['mode'] = isNeonApiConfigured && hasSession ? 'neon' : 'local-offline';
 
   if (!isEffectivelyOnline) {
     return { syncedCount: 0, failedCount: 0, mode };
@@ -66,12 +75,10 @@ export async function flushOutboxQueue(isEffectivelyOnline: boolean): Promise<Sy
   for (const item of pendingItems) {
     await db.outbox.update(item.id, { status: 'syncing' });
     try {
-      if (isNeonApiConfigured) {
+      if (mode === 'neon') {
         await pushItemToNeon(item);
-      } else if (isSupabaseConfigured && supabase) {
-        await pushItemToSupabase(item);
       } else {
-        await new Promise((res) => setTimeout(res, 120));
+        await new Promise((res) => setTimeout(res, 100));
       }
 
       await db.outbox.update(item.id, {
@@ -95,6 +102,10 @@ export async function flushOutboxQueue(isEffectivelyOnline: boolean): Promise<Sy
     }
   }
 
+  if (mode === 'neon' && syncedCount > 0) {
+    scheduleCloudWorkspaceSync();
+  }
+
   return { syncedCount, failedCount, mode };
 }
 
@@ -109,89 +120,140 @@ async function pushItemToNeon(item: OutboxRecord): Promise<void> {
   }
   if (item.entityType === 'shift') {
     await pushShiftToNeon(item.payload);
+    return;
+  }
+  if (item.entityType === 'audit_log') {
+    await pushAuditLogToNeon(item.payload);
   }
 }
 
-async function pushItemToSupabase(item: OutboxRecord): Promise<void> {
-  if (!supabase) return;
+interface WorkspaceSnapshotPayload {
+  schemaVersion: number;
+  tenants: Tenant[];
+  outlets: Outlet[];
+  diningTables: DiningTable[];
+  categories: Category[];
+  menuItems: MenuItem[];
+  ingredients: Ingredient[];
+  recipes: RecipeItem[];
+  stockMovements: StockMovement[];
+  members: Member[];
+  pointTransactions: PointTransaction[];
+  shifts: Shift[];
+  orders: Order[];
+  auditLogs: AuditLogRecord[];
+}
 
-  if (item.entityType === 'order') {
-    const p = item.payload;
-    const { error } = await supabase.from('orders').upsert(
-      {
-        id: p.id,
-        tenant_id: p.tenantId,
-        outlet_id: p.outletId,
-        shift_id: p.shiftId ?? null,
-        table_id: p.tableId ?? null,
-        table_name: p.tableName ?? null,
-        member_id: p.memberId ?? null,
-        invoice_number: p.invoiceNumber,
-        customer_name: p.customerName,
-        order_type: p.orderType,
-        status: p.status,
-        items: p.items,
-        subtotal: p.subtotal,
-        discount_code: p.discountCode ?? null,
-        discount_amount: p.discountAmount,
-        points_redeemed: p.pointsRedeemed,
-        points_discount_amount: p.pointsDiscountAmount,
-        points_earned: p.pointsEarned,
-        service_charge_amount: p.serviceChargeAmount,
-        tax_amount: p.taxAmount,
-        grand_total: p.grandTotal,
-        total_cogs: p.totalCogs,
-        payment_method: p.paymentMethod ?? null,
-        amount_tendered: p.amountTendered ?? null,
-        change_amount: p.changeAmount ?? null,
-        created_offline: p.createdOffline,
-        synced_at: new Date().toISOString(),
-        created_at: p.createdAt,
-        paid_at: p.paidAt ?? null,
-      },
-      { onConflict: 'id' }
+export async function exportLocalWorkspaceSnapshot(): Promise<WorkspaceSnapshotPayload> {
+  const [
+    tenants,
+    outlets,
+    diningTables,
+    categories,
+    menuItems,
+    ingredients,
+    recipes,
+    stockMovements,
+    members,
+    pointTransactions,
+    shifts,
+    orders,
+    auditLogs,
+  ] = await Promise.all([
+    db.tenants.toArray(),
+    db.outlets.toArray(),
+    db.diningTables.toArray(),
+    db.categories.toArray(),
+    db.menuItems.toArray(),
+    db.ingredients.toArray(),
+    db.recipes.toArray(),
+    db.stockMovements.toArray(),
+    db.members.toArray(),
+    db.pointTransactions.toArray(),
+    db.shifts.toArray(),
+    db.orders.toArray(),
+    db.auditLogs.toArray(),
+  ]);
+
+  return {
+    schemaVersion: 2,
+    tenants,
+    outlets,
+    diningTables,
+    categories,
+    menuItems,
+    ingredients,
+    recipes,
+    stockMovements,
+    members,
+    pointTransactions,
+    shifts,
+    orders,
+    auditLogs,
+  };
+}
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function scheduleCloudWorkspaceSync(): void {
+  if (!isNeonApiConfigured || !loadStoredSession()?.token) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    try {
+      const snapshot = await exportLocalWorkspaceSnapshot();
+      await pushCloudWorkspaceSnapshot(snapshot as unknown as Record<string, unknown>);
+    } catch {
+      // Silently ignore when offline; outbox and next mutation will retry
+    }
+  }, 900);
+}
+
+export async function pullCloudWorkspaceIntoDexie(): Promise<boolean> {
+  if (!isNeonApiConfigured || !loadStoredSession()?.token) return false;
+  try {
+    const res = await fetchCloudWorkspaceSnapshot();
+    const snap = res.snapshot as Partial<WorkspaceSnapshotPayload> | null;
+    if (!res.exists || !snap || snap.schemaVersion !== 2 || !Array.isArray(snap.outlets) || snap.outlets.length === 0) {
+      // Seed cloud from local on first login if cloud snapshot doesn't exist yet
+      scheduleCloudWorkspaceSync();
+      return false;
+    }
+
+    await db.transaction(
+      'rw',
+      [
+        db.tenants,
+        db.outlets,
+        db.diningTables,
+        db.categories,
+        db.menuItems,
+        db.ingredients,
+        db.recipes,
+        db.stockMovements,
+        db.members,
+        db.pointTransactions,
+        db.shifts,
+        db.orders,
+        db.auditLogs,
+      ],
+      async () => {
+        if (snap.tenants?.length) await db.tenants.bulkPut(snap.tenants);
+        if (snap.outlets?.length) await db.outlets.bulkPut(snap.outlets);
+        if (snap.diningTables?.length) await db.diningTables.bulkPut(snap.diningTables);
+        if (snap.categories?.length) await db.categories.bulkPut(snap.categories);
+        if (snap.menuItems?.length) await db.menuItems.bulkPut(snap.menuItems);
+        if (snap.ingredients?.length) await db.ingredients.bulkPut(snap.ingredients);
+        if (snap.recipes?.length) await db.recipes.bulkPut(snap.recipes);
+        if (snap.stockMovements?.length) await db.stockMovements.bulkPut(snap.stockMovements);
+        if (snap.members?.length) await db.members.bulkPut(snap.members);
+        if (snap.pointTransactions?.length) await db.pointTransactions.bulkPut(snap.pointTransactions);
+        if (snap.shifts?.length) await db.shifts.bulkPut(snap.shifts);
+        if (snap.orders?.length) await db.orders.bulkPut(snap.orders);
+        if (snap.auditLogs?.length) await db.auditLogs.bulkPut(snap.auditLogs);
+      }
     );
-    if (error) throw error;
-    return;
-  }
-
-  if (item.entityType === 'stock_movement') {
-    const p = item.payload;
-    const { error } = await supabase.rpc('apply_stock_movement', {
-      p_id: p.id,
-      p_tenant_id: p.tenantId,
-      p_outlet_id: p.outletId,
-      p_ingredient_id: p.ingredientId,
-      p_type: p.type,
-      p_qty_delta: p.qtyDelta,
-      p_unit_cost: p.unitCost,
-      p_reference_id: p.referenceId ?? null,
-      p_note: p.note,
-      p_idempotency_key: p.idempotencyKey,
-    });
-    if (error) throw error;
-    return;
-  }
-
-  if (item.entityType === 'shift') {
-    const p = item.payload;
-    const { error } = await supabase.from('shifts').upsert(
-      {
-        id: p.id,
-        tenant_id: p.tenantId,
-        outlet_id: p.outletId,
-        cashier_name: p.cashierName,
-        opened_at: p.openedAt,
-        closed_at: p.closedAt ?? null,
-        opening_cash: p.openingCash,
-        expected_cash: p.expectedCash,
-        actual_cash: p.actualCash ?? null,
-        cash_difference: p.cashDifference ?? null,
-        status: p.status,
-        notes: p.notes ?? '',
-      },
-      { onConflict: 'id' }
-    );
-    if (error) throw error;
+    return true;
+  } catch {
+    return false;
   }
 }

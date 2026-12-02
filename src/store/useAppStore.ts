@@ -1,16 +1,33 @@
 import { create } from 'zustand';
-import type { OrderItem, UserRole } from '../types/pos';
+import { clearStoredSession, loadStoredSession } from '../lib/neonClient';
+import type { OrderItem, PosAuthUser, UserRole } from '../types/pos';
+
+export const ROLE_ALLOWED_ROUTES: Record<UserRole, string[]> = {
+  owner: ['/pos', '/tables', '/kds', '/inventory', '/shifts', '/members', '/dashboard', '/settings'],
+  manager: ['/pos', '/tables', '/kds', '/inventory', '/shifts', '/members', '/dashboard', '/settings'],
+  cashier: ['/pos', '/tables', '/kds', '/shifts', '/members'],
+  kitchen: ['/kds', '/inventory'],
+};
+
+export function canAccessRoute(role: UserRole, path: string): boolean {
+  return ROLE_ALLOWED_ROUTES[role].some((allowed) => path === allowed || path.startsWith(`${allowed}/`));
+}
+
+export function getDefaultRouteForRole(role: UserRole): string {
+  if (role === 'kitchen') return '/kds';
+  return '/pos';
+}
 
 interface AppState {
+  authUser: PosAuthUser | null;
   activeOutletId: string;
-  activeRole: UserRole;
   browserOnline: boolean;
   simulatedOffline: boolean;
   isSyncing: boolean;
   lastSyncMessage: string | null;
   soundEnabled: boolean;
 
-  // POS working cart state (supports loading an existing Open Bill!)
+  // POS working cart state
   editingOrderId: string | null;
   selectedTableId: string | null;
   selectedTableName: string | null;
@@ -20,8 +37,9 @@ interface AppState {
   selectedMemberName: string | null;
   cartItems: OrderItem[];
 
+  setAuthUser: (user: PosAuthUser | null) => void;
+  logout: () => void;
   setActiveOutletId: (id: string) => void;
-  setActiveRole: (role: UserRole) => void;
   setBrowserOnline: (online: boolean) => void;
   toggleSimulatedOffline: () => void;
   setSyncStatus: (syncing: boolean, message?: string | null) => void;
@@ -43,9 +61,11 @@ interface AppState {
   clearCart: () => void;
 }
 
+const initialSession = typeof window !== 'undefined' ? loadStoredSession() : null;
+
 export const useAppStore = create<AppState>((set) => ({
-  activeOutletId: 'outlet-kmg-01',
-  activeRole: 'owner',
+  authUser: initialSession?.user ?? null,
+  activeOutletId: initialSession?.user?.outletId || 'outlet-kmg-01',
   browserOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   simulatedOffline: false,
   isSyncing: false,
@@ -61,6 +81,26 @@ export const useAppStore = create<AppState>((set) => ({
   selectedMemberName: null,
   cartItems: [],
 
+  setAuthUser: (user) =>
+    set((s) => ({
+      authUser: user,
+      activeOutletId: user?.outletId || s.activeOutletId || 'outlet-kmg-01',
+    })),
+
+  logout: () => {
+    clearStoredSession();
+    set({
+      authUser: null,
+      editingOrderId: null,
+      selectedTableId: null,
+      selectedTableName: null,
+      customerName: '',
+      selectedMemberId: null,
+      selectedMemberName: null,
+      cartItems: [],
+    });
+  },
+
   setActiveOutletId: (id) =>
     set({
       activeOutletId: id,
@@ -72,7 +112,7 @@ export const useAppStore = create<AppState>((set) => ({
       selectedMemberName: null,
       cartItems: [],
     }),
-  setActiveRole: (role) => set({ activeRole: role }),
+
   setBrowserOnline: (online) => set({ browserOnline: online }),
   toggleSimulatedOffline: () => set((s) => ({ simulatedOffline: !s.simulatedOffline })),
   setSyncStatus: (syncing, message) =>
@@ -96,7 +136,6 @@ export const useAppStore = create<AppState>((set) => ({
 
   addCartItem: (item) =>
     set((s) => {
-      // Merge identical unsent items (same menu, variant, modifiers, notes)
       const modKey = (mods: OrderItem['modifiers']) =>
         mods
           .map((m) => `${m.groupName}:${m.optionName}`)

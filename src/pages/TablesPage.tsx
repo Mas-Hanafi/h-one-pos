@@ -5,6 +5,7 @@ import { Armchair, Users, Clock, Receipt, PlusCircle } from 'lucide-react';
 import { db } from '../db/dexie';
 import { useAppStore } from '../store/useAppStore';
 import { formatIDR, minutesSince } from '../lib/format';
+import { getOrderTotalItemQty } from '../services/posService';
 import type { DiningTable, Order } from '../types/pos';
 
 export const TablesPage: React.FC = () => {
@@ -16,7 +17,7 @@ export const TablesPage: React.FC = () => {
     () => (activeOutletId ? db.outlets.get(activeOutletId) : undefined),
     [activeOutletId]
   );
-  const tables =
+  const rawTables =
     useLiveQuery(
       () => (activeOutletId ? db.diningTables.where('outletId').equals(activeOutletId).toArray() : []),
       [activeOutletId]
@@ -26,6 +27,11 @@ export const TablesPage: React.FC = () => {
       () => (activeOutletId ? db.orders.where({ outletId: activeOutletId, status: 'open' }).toArray() : []),
       [activeOutletId]
     ) ?? [];
+
+  // Natural numeric sort so Meja 9 always precedes Meja 10
+  const tables = [...rawTables].sort((a, b) =>
+    a.name.localeCompare(b.name, 'id', { numeric: true, sensitivity: 'base' })
+  );
 
   const orderByTable = new Map<string, Order>();
   for (const o of openOrders) {
@@ -69,24 +75,24 @@ export const TablesPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold text-[#2B1D14]">Meja & Open Bill</h2>
-          <p className="text-xs text-[#6F5B4E]">
-            Klik meja kosong untuk input order pelayan, atau klik meja terisi untuk tambah item / bayar Open Bill.
+          <h2 className="text-xl font-extrabold text-[#0F4C5C]">Meja & Open Bill</h2>
+          <p className="text-xs text-[#3A6B74]">
+            Klik meja kosong untuk input order pelayan, atau klik meja terisi untuk tambah item, Split Bill, atau bayar Open Bill.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs font-bold">
-          <span className="px-3 py-1.5 rounded-full bg-[#FCECE3] text-[#BA4E1B]">
+          <span className="px-3.5 py-1.5 rounded-full bg-[#187C81] text-[#F7FFFD]">
             Terisi: {occupiedCount}
           </span>
-          <span className="px-3 py-1.5 rounded-full bg-[#E8F5ED] text-[#2F7D4E]">
+          <span className="px-3.5 py-1.5 rounded-full bg-[#E0F7F4] text-[#0F4C5C] border border-[#A8DADC]">
             Kosong: {tables.length - occupiedCount}
           </span>
         </div>
       </div>
 
       {outlet?.operationMode === 'cafe' && (
-        <div className="p-3.5 rounded-2xl bg-[#FAF6F0] border border-[#E5DBCC] text-xs text-[#6F5B4E]">
-          Cabang ini sedang dalam <strong>Mode Cafe (Bayar di Depan)</strong>. Anda tetap dapat memilih nomor meja untuk pengiriman pesanan ke pelanggan atau beralih ke Mode Resto di menu Pengaturan.
+        <div className="p-4 rounded-3xl bg-[#E0F7F4]/70 border border-[#A8DADC] text-xs text-[#0F4C5C]">
+          Cabang ini sedang dalam <strong>Mode Cafe (Bayar di Depan)</strong>. Anda tetap dapat memilih nomor meja untuk pengantaran pesanan atau beralih ke Mode Resto di menu Pengaturan.
         </div>
       )}
 
@@ -95,36 +101,37 @@ export const TablesPage: React.FC = () => {
         const zoneTables = tables.filter((t) => t.zone === zone);
         return (
           <div key={zone} className="space-y-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#6F5B4E]">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#3A6B74]">
               Area {zone}
             </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
               {zoneTables.map((table) => {
                 const openOrder = orderByTable.get(table.id);
                 const isOccupied = Boolean(openOrder);
                 return (
                   <button
                     key={table.id}
+                    type="button"
                     onClick={() => handleSelectTable(table)}
-                    className={`text-left p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[146px] ${
+                    className={`text-left p-4 rounded-3xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[150px] ${
                       isOccupied
-                        ? 'bg-[#FFFDF9] border-[#D9632B] shadow-md hover:shadow-lg'
-                        : 'bg-[#FFFDF9] border-[#E5DBCC] hover:border-[#2B1D14]/40'
+                        ? 'bg-[#E0F7F4]/75 border-[#187C81] shadow-md hover:shadow-lg'
+                        : 'bg-white border-[#A8DADC]/60 hover:border-[#2A9D8F]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-extrabold text-base text-[#2B1D14]">{table.name}</div>
-                        <div className="text-[11px] text-[#6F5B4E] flex items-center gap-1 mt-0.5">
+                        <div className="font-extrabold text-base text-[#0F4C5C]">{table.name}</div>
+                        <div className="text-[11px] text-[#3A6B74] flex items-center gap-1 mt-0.5">
                           <Users className="w-3 h-3" />
                           {table.capacity} kursi
                         </div>
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                           isOccupied
-                            ? 'bg-[#D9632B] text-white'
-                            : 'bg-[#E8F5ED] text-[#2F7D4E]'
+                            ? 'bg-[#187C81] text-[#F7FFFD]'
+                            : 'bg-[#E0F7F4] text-[#0F4C5C]'
                         }`}
                       >
                         {isOccupied ? 'Open Bill' : 'Kosong'}
@@ -132,24 +139,24 @@ export const TablesPage: React.FC = () => {
                     </div>
 
                     {openOrder ? (
-                      <div className="mt-3 pt-2.5 border-t border-[#EDE5D8] space-y-1">
-                        <div className="flex items-center justify-between text-[11px] text-[#6F5B4E]">
+                      <div className="mt-3 pt-2.5 border-t border-[#A8DADC]/70 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-[#3A6B74]">
                           <span className="flex items-center gap-1">
-                            <Receipt className="w-3 h-3 text-[#D9632B]" />
-                            {openOrder.items.reduce((s, i) => s + i.qty, 0)} item
+                            <Receipt className="w-3 h-3 text-[#187C81]" />
+                            {getOrderTotalItemQty(openOrder)} item
                           </span>
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             {minutesSince(openOrder.createdAt)}m
                           </span>
                         </div>
-                        <div className="font-extrabold text-sm text-[#D9632B] tabular-nums">
+                        <div className="font-extrabold text-sm text-[#0F4C5C] tabular-nums">
                           {formatIDR(openOrder.grandTotal)}
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-3 pt-2.5 border-t border-[#EDE5D8] flex items-center gap-1.5 text-xs font-bold text-[#6F5B4E]">
-                        <PlusCircle className="w-3.5 h-3.5 text-[#2F7D4E]" />
+                      <div className="mt-3 pt-2.5 border-t border-[#E0F7F4] flex items-center gap-1.5 text-xs font-bold text-[#3A6B74]">
+                        <PlusCircle className="w-3.5 h-3.5 text-[#2A9D8F]" />
                         Buat Order Baru
                       </div>
                     )}
@@ -161,10 +168,10 @@ export const TablesPage: React.FC = () => {
         );
       })}
 
-      {/* Open Takeaway Bills (if any) */}
+      {/* Open Takeaway Bills */}
       {openOrders.filter((o) => !o.tableId).length > 0 && (
         <div className="space-y-3 pt-2">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#6F5B4E]">
+          <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#3A6B74]">
             Open Bill Takeaway
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -173,6 +180,7 @@ export const TablesPage: React.FC = () => {
               .map((o) => (
                 <button
                   key={o.id}
+                  type="button"
                   onClick={() => {
                     setOrderContext({
                       editingOrderId: o.id,
@@ -186,13 +194,13 @@ export const TablesPage: React.FC = () => {
                     });
                     navigate('/pos');
                   }}
-                  className="p-4 rounded-2xl bg-[#FFFDF9] border-2 border-[#D9632B] text-left flex items-center justify-between"
+                  className="p-4 rounded-3xl bg-[#E0F7F4]/60 border-2 border-[#187C81] text-left flex items-center justify-between cursor-pointer"
                 >
                   <div>
-                    <div className="font-bold text-sm">{o.customerName}</div>
-                    <div className="text-[11px] text-[#6F5B4E] font-mono">{o.invoiceNumber}</div>
+                    <div className="font-extrabold text-sm text-[#0F4C5C]">{o.customerName}</div>
+                    <div className="text-[11px] text-[#3A6B74] font-mono">{o.invoiceNumber}</div>
                   </div>
-                  <div className="font-extrabold text-sm text-[#D9632B] tabular-nums">
+                  <div className="font-extrabold text-sm text-[#187C81] tabular-nums">
                     {formatIDR(o.grandTotal)}
                   </div>
                 </button>
@@ -202,9 +210,9 @@ export const TablesPage: React.FC = () => {
       )}
 
       {tables.length === 0 && (
-        <div className="p-10 text-center bg-[#FFFDF9] rounded-2xl border border-[#E5DBCC]">
-          <Armchair className="w-8 h-8 mx-auto text-[#6F5B4E] mb-2" />
-          <div className="text-sm font-bold">Belum ada meja di cabang ini</div>
+        <div className="p-10 text-center bg-white rounded-3xl border border-[#A8DADC]/60">
+          <Armchair className="w-8 h-8 mx-auto text-[#3A6B74] mb-2" />
+          <div className="text-sm font-bold text-[#0F4C5C]">Belum ada meja di cabang ini</div>
         </div>
       )}
     </div>
