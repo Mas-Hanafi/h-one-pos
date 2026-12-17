@@ -505,15 +505,30 @@ export const PosPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-3 gap-3.5">
             {filteredMenu.map((item) => {
               const cat = categoryMap.get(item.categoryId);
+              const lower = `${item.name} ${cat?.name ?? ''}`.toLowerCase();
+              const thumb =
+                lower.includes('kopi') || lower.includes('espresso') || lower.includes('latte') || lower.includes('americano')
+                  ? '/menu/coffee.svg'
+                  : lower.includes('kentang') || lower.includes('snack') || lower.includes('croissant') || lower.includes('pastry')
+                  ? '/menu/snack.svg'
+                  : cat?.station === 'bar'
+                  ? '/menu/drink.svg'
+                  : '/menu/food.svg';
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleMenuCardClick(item)}
-                  className="text-left p-4 rounded-3xl bg-white border border-[#A8DADC]/60 hover:border-[#187C81] hover:shadow-md transition-all flex flex-col justify-between min-h-[144px] active:scale-[0.98] cursor-pointer"
+                  className="text-left p-3.5 rounded-3xl bg-white border border-[#A8DADC]/60 hover:border-[#187C81] hover:shadow-md transition-all flex flex-col justify-between min-h-[210px] active:scale-[0.98] cursor-pointer"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-1 mb-2">
+                    <img
+                      src={thumb}
+                      alt={item.name}
+                      className="w-full aspect-[16/9] object-cover rounded-2xl mb-2.5"
+                      loading="lazy"
+                    />
+                    <div className="flex items-center justify-between gap-1 mb-1.5">
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
                           cat?.station === 'bar'
